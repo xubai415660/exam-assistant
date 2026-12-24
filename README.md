@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/brand/logo-master-1024.png" alt="知微 · Lucid Logo" width="88" height="88" />
+</p>
+
 # 知微 · Lucid
 
 **知微 · Lucid** 是跨平台（macOS 12+ / Windows 10 2004+ / 11）智能识题、本地题库与模型 Token 观测工作台，采用「**桌面端中枢 + 浏览器插件 + 安卓 APK 零终端协同**」架构。
@@ -18,6 +22,8 @@ exam-assistant/
 ├── packages/
 │   ├── shared-core/                   # 跨端共享算法 + Golden Tests（@lucid/shared-core）
 │   └── protocol/                      # 三端协议单一事实源：18765 / 18766（@lucid/protocol）
+├── assets/
+│   └── brand/                         # 统一品牌 Logo 母版与多端图标资产（桌面 / Android / 单色标）
 ├── scripts/
 │   ├── sync-bundle-assets.mjs         # 将 apps/extension/ 与最新 APK 同步进 desktop resources/
 │   └── pack-extension.mjs             # 打包扩展 ZIP 至 releases/

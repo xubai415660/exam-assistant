@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!-- 知微 · Lucid 单色光学镜弧矢量模板标（适用于系统托盘 / Android 通知栏小图标） -->
+  <path d="M 107.6 346.9 A 172 172 0 0 1 346.9 107.6 A 248 248 0 0 0 107.6 346.9 Z" fill="currentColor"/>
+  <path d="M 404.4 165.1 A 172 172 0 0 1 165.1 404.4 A 248 248 0 0 0 404.4 165.1 Z" fill="currentColor" opacity="0.62"/>
+  <circle cx="256" cy="256" r="56" fill="currentColor"/>
+</svg>
