@@ -7,6 +7,7 @@ pub mod solve;
 pub mod usage;
 
 use crate::banks::list_banks;
+use crate::bridge::BridgeService;
 use crate::db::{Database, DbDiagnostics, DbSelfTestResult};
 use crate::models::router::run_vision_test;
 use crate::models::store::{get_active_route, resolve_route_target, KeyringSecretStore};
@@ -16,6 +17,7 @@ use crate::ocr::{
     open_accessibility_permission_settings, open_screen_permission_settings, run_sample_ocr_probe,
     AccessibilityPermissionStatus, OcrProbeResult, ScreenPermissionStatus,
 };
+use crate::receiver::ReceiverService;
 use crate::vault::{run_roundtrip_probe, VaultRoundtripResult};
 use crate::window::{
     hide_hud, open_mock_exam_window, set_hud_opacity, set_hud_protection, set_theme_mode, show_hud,
@@ -23,6 +25,7 @@ use crate::window::{
 };
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
 
 #[derive(Debug, Clone, Serialize)]
@@ -204,6 +207,8 @@ pub async fn health_run_check(
     db: State<'_, Database>,
     win_ctrl: State<'_, WindowController>,
     model_svc: State<'_, ModelService>,
+    bridge: State<'_, BridgeService>,
+    receiver: State<'_, Arc<ReceiverService>>,
     test_models: Option<bool>,
 ) -> Result<HealthCheckReport, String> {
     let run_vision_probes = test_models.unwrap_or(true);
@@ -351,13 +356,53 @@ pub async fn health_run_check(
     items.push(primary_item);
     items.push(backup_item);
 
-    // 6. 手机/手环接收端（M6 阶段启用）
+    // 6. 手机/多端接收与插件桥接真实状态
+    let bridge_snap = bridge.status_snapshot(&db);
+    let receiver_snap = receiver.pairing_snapshot(false);
+    let (multi_level, multi_summary, multi_detail) = if let Some(ref err) = receiver_snap.bind_error
+    {
+        (
+            "error",
+            format!("手机接收 :{} 端口冲突", receiver_snap.port),
+            err.clone(),
+        )
+    } else if let Some(ref err) = bridge_snap.bind_error {
+        (
+            "error",
+            format!("插件桥接 :{} 端口冲突", bridge_snap.port),
+            err.clone(),
+        )
+    } else if receiver_snap.running {
+        (
+            "ok",
+            format!(
+                "手机 {} 台 · 插件 {} 个",
+                receiver_snap.online_clients, bridge_snap.online_count
+            ),
+            format!(
+                "内置 :{} 手机接收与 :{} 插件桥接运行正常{}",
+                receiver_snap.port,
+                bridge_snap.port,
+                if receiver_snap.mipush.configured {
+                    "（MiPush 已启用）"
+                } else {
+                    ""
+                }
+            ),
+        )
+    } else {
+        (
+            "muted",
+            format!("手机接收未启动 · 插件 {} 个", bridge_snap.online_count),
+            "可在「多端协同」一键启动内置 18765 手机接收服务并扫码直连".to_string(),
+        )
+    };
     items.push(HealthCheckItem {
         id: "receiver".to_string(),
-        label: "手机/多端接收".to_string(),
-        level: "muted".to_string(),
-        summary: "未开启推送".to_string(),
-        detail: "本地单机模式无需开启；如需手机/手环同步将于 M6 多端协同提供".to_string(),
+        label: "手机/多端协同".to_string(),
+        level: multi_level.to_string(),
+        summary: multi_summary,
+        detail: multi_detail,
         latency_ms: None,
     });
 

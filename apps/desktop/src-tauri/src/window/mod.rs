@@ -53,8 +53,10 @@ pub struct WindowController {
 
 impl WindowController {
     pub fn new(initial_theme: String) -> Self {
-        let mut s = WindowRuntimeState::default();
-        s.theme_mode = initial_theme;
+        let s = WindowRuntimeState {
+            theme_mode: initial_theme,
+            ..Default::default()
+        };
         Self {
             state: Mutex::new(s),
         }

@@ -1057,9 +1057,11 @@ fn cell_to_text(cell: &Data) -> String {
     }
 }
 
+type ParsedQuestionsOutput = (Vec<BankQuestion>, Vec<ImportIssue>, usize, usize, Option<String>);
+
 fn parse_tabular_sheets(
     sheets: Vec<(String, Vec<Vec<String>>)>,
-) -> Result<(Vec<BankQuestion>, Vec<ImportIssue>, usize, usize, Option<String>), String> {
+) -> Result<ParsedQuestionsOutput, String> {
     let mut questions = Vec::new();
     let mut issues = Vec::new();
     let mut invalid_rows = 0usize;
@@ -1211,9 +1213,9 @@ fn parse_tabular_sheets(
                         push_issue("答案", "选项为空时，判断题答案请填写「正确」或「错误」");
                     }
                 } else {
-                    for i in 0..2 {
+                    for (i, letter) in LETTERS.iter().enumerate().take(2) {
                         if options.get(i).map(|s| s.trim().is_empty()).unwrap_or(true) {
-                            push_issue(&format!("选项{}", LETTERS[i]), "不能为空");
+                            push_issue(&format!("选项{letter}"), "不能为空");
                         }
                     }
                     if raw_answer.is_empty() {
@@ -1258,9 +1260,9 @@ fn parse_tabular_sheets(
                     sorted.sort();
                     stored_answer = sorted.into_iter().collect();
                 }
-                for i in 0..2 {
+                for (i, letter) in LETTERS.iter().enumerate().take(2) {
                     if options.get(i).map(|s| s.trim().is_empty()).unwrap_or(true) {
-                        push_issue(&format!("选项{}", LETTERS[i]), "不能为空");
+                        push_issue(&format!("选项{letter}"), "不能为空");
                     }
                 }
             }
@@ -1293,7 +1295,7 @@ fn parse_tabular_sheets(
     Ok((questions, issues, invalid_rows, invalid_sheets, None))
 }
 
-fn parse_excel_workbook(path: &Path) -> Result<(Vec<BankQuestion>, Vec<ImportIssue>, usize, usize, Option<String>), String> {
+fn parse_excel_workbook(path: &Path) -> Result<ParsedQuestionsOutput, String> {
     let mut workbook = open_workbook_auto(path)
         .map_err(|_| "无法读取 Excel 工作簿。请确认文件能在 Excel 中打开且未加密后重试。".to_string())?;
     let visible_names: Vec<String> = workbook
@@ -1320,7 +1322,7 @@ fn parse_excel_workbook(path: &Path) -> Result<(Vec<BankQuestion>, Vec<ImportIss
     parse_tabular_sheets(sheets)
 }
 
-fn parse_csv_file(path: &Path) -> Result<(Vec<BankQuestion>, Vec<ImportIssue>, usize, usize, Option<String>), String> {
+fn parse_csv_file(path: &Path) -> Result<ParsedQuestionsOutput, String> {
     let raw = std::fs::read_to_string(path).map_err(|e| format!("读取 CSV 文件失败（请确认使用 UTF-8 编码）: {e}"))?;
     let stripped = raw.strip_prefix('\u{FEFF}').unwrap_or(&raw);
     let mut rdr = csv::ReaderBuilder::new()
@@ -1342,7 +1344,7 @@ struct JsonBankFile {
     questions: Vec<BankQuestion>,
 }
 
-fn parse_json_file(path: &Path) -> Result<(Vec<BankQuestion>, Vec<ImportIssue>, usize, usize, Option<String>), String> {
+fn parse_json_file(path: &Path) -> Result<ParsedQuestionsOutput, String> {
     let raw = std::fs::read_to_string(path).map_err(|e| format!("读取 JSON 题库失败: {e}"))?;
     let parsed: JsonBankFile = serde_json::from_str(&raw).map_err(|e| format!("JSON 题库格式无效: {e}"))?;
     let mut valid = Vec::new();
@@ -1460,16 +1462,6 @@ mod tests {
                     }
                     if p.extension().and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case("xlsx")).unwrap_or(false) {
                         let preview = svc.preview_import(&db, p.to_str().unwrap()).expect("real xlsx should preview");
-                        println!(
-                            "[Real XLSX] file={} valid={} single={} multi={} judge={} invalid_rows={} issues={}",
-                            preview.source_file,
-                            preview.total_valid,
-                            preview.counts.single,
-                            preview.counts.multi,
-                            preview.counts.judge,
-                            preview.invalid_rows,
-                            preview.issues.len()
-                        );
                         assert!(preview.total_valid > 0, "real xlsx should parse valid questions");
                         let bank = svc.commit_import(&db, &preview.draft_id, None, None).expect("real xlsx should commit");
                         assert_eq!(bank.total_count as usize, preview.total_valid);
@@ -1484,10 +1476,6 @@ mod tests {
             let summary = svc
                 .import_quizlens_db(&db, quizlens_db.to_str().unwrap())
                 .expect("QuizLens qbank.db should import cleanly");
-            println!(
-                "[Real QuizLens] banks={} questions={} names={:?}",
-                summary.imported_banks, summary.imported_questions, summary.bank_names
-            );
             assert!(summary.imported_questions > 0);
         }
 

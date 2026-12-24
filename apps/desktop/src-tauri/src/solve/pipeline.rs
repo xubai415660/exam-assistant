@@ -165,7 +165,7 @@ impl Default for SolveRunOptions {
 pub enum PipelineEvent {
     Status(SolveStatusEvent),
     Chunk(SolveChunkEvent),
-    Done(SolveDoneEvent),
+    Done(Box<SolveDoneEvent>),
     Error(SolveErrorEvent),
 }
 
@@ -682,7 +682,7 @@ where
                     if hit.reordered { "（选项已按屏面顺序重映射）" } else { "" }
                 );
                 if !hit.explanation.is_empty() {
-                    rsn.push_str("\n");
+                    rsn.push('\n');
                     rsn.push_str(&hit.explanation);
                 }
                 (
@@ -716,6 +716,10 @@ where
                 },
             )?;
 
+            if crate::maintenance::get_capture_retention_days(db) == 0 {
+                purge_single_record_capture(db, app_data_dir, &record_id, &captured);
+            }
+
             let detail = get_solve_record_detail(db, app_data_dir, &record_id)?;
             let hud_payload = build_hud_payload_from_summary(request_id, &detail.summary);
             let done = SolveDoneEvent {
@@ -723,7 +727,7 @@ where
                 record: detail.summary,
                 hud_payload,
             };
-            emit(PipelineEvent::Done(done.clone()));
+            emit(PipelineEvent::Done(Box::new(done.clone())));
             return Ok(done);
         }
     }
@@ -941,6 +945,10 @@ where
                 },
             )?;
 
+            if crate::maintenance::get_capture_retention_days(db) == 0 {
+                purge_single_record_capture(db, app_data_dir, &record_id, &captured);
+            }
+
             let detail = get_solve_record_detail(db, app_data_dir, &record_id)?;
             let hud_payload = build_hud_payload_from_summary(request_id, &detail.summary);
             let done = SolveDoneEvent {
@@ -948,7 +956,7 @@ where
                 record: detail.summary,
                 hud_payload,
             };
-            emit(PipelineEvent::Done(done.clone()));
+            emit(PipelineEvent::Done(Box::new(done.clone())));
             Ok(done)
         }
         Err(err_msg) => {
@@ -981,6 +989,32 @@ where
             Err(err_msg)
         }
     }
+}
+
+fn purge_single_record_capture(
+    db: &Database,
+    app_data_dir: &Path,
+    record_id: &str,
+    captured: &ProcessedCapture,
+) {
+    if !captured.screenshot_rel_path.is_empty() {
+        if let Ok(p) = resolve_safe_capture_path(app_data_dir, &captured.screenshot_rel_path) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+    if !captured.thumb_rel_path.is_empty() {
+        if let Ok(p) = resolve_safe_capture_path(app_data_dir, &captured.thumb_rel_path) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+    let _ = db.with_conn(|conn| {
+        conn.execute(
+            "UPDATE solve_records SET screenshot_path = '', thumb_path = '' WHERE id = ?1",
+            rusqlite::params![record_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    });
 }
 
 fn mark_cancelled(db: &Database, record_id: &str, total_ms: i64) {
@@ -1039,7 +1073,7 @@ fn emit_pipeline_event_to_app(app: &AppHandle, solve_svc: &SolveService, ev: Pip
             if !solve_svc.is_latest(d.request_id) {
                 return;
             }
-            let _ = app.emit("solve:done", &d);
+            let _ = app.emit("solve:done", d.as_ref());
             let _ = app.emit("lucid:hud-payload", &d.hud_payload);
             if let Some(receiver) =
                 app.try_state::<std::sync::Arc<crate::receiver::ReceiverService>>()
@@ -1238,11 +1272,11 @@ pub fn trigger_solve_async(
             emit_pipeline_event_to_app(
                 &app_clone,
                 &solve_svc,
-                PipelineEvent::Done(SolveDoneEvent {
+                PipelineEvent::Done(Box::new(SolveDoneEvent {
                     request_id,
                     record: cached_rec,
                     hud_payload: cached_hud,
-                }),
+                })),
             );
             solve_svc.clear_task_if_matches(request_id);
             return;

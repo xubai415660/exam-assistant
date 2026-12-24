@@ -1220,7 +1220,8 @@ pub fn recalculate_usage_cost(
         }
         let where_sql = format!("WHERE {}", clauses.join(" AND "));
 
-        let rows_to_update: Vec<(String, String, String, i64, i64, i64, i64, f64)> = {
+        type RecalcLogRow = (String, String, String, i64, i64, i64, i64, f64);
+        let rows_to_update: Vec<RecalcLogRow> = {
             let select_sql = format!(
                 "SELECT id, provider_id, model_id,
                         uncached_input_tokens, cache_read_tokens, cache_write_tokens, output_tokens,

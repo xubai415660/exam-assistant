@@ -13,7 +13,7 @@ import {
   ShieldCheck,
   Trash2
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ipc,
   isTauriRuntime,
@@ -64,6 +64,15 @@ export function ConnectPage({
   const [toast, setToast] = useState<{ kind: "ok" | "warn" | "err"; text: string } | null>(null);
   const [confirmOfflineOpen, setConfirmOfflineOpen] = useState(false);
   const [copiedNonce, setCopiedNonce] = useState(false);
+  const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!browsers) return;
@@ -79,8 +88,12 @@ export function ConnectPage({
 
   const showToast = (kind: "ok" | "warn" | "err", text: string) => {
     setToast({ kind, text });
-    setTimeout(() => {
-      setToast((prev) => (prev?.text === text ? null : prev));
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToast(null);
     }, 3600);
   };
 

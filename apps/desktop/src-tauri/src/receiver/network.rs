@@ -147,7 +147,7 @@ pub fn parse_windows_ipconfig(output: &str) -> (Vec<LanInterfaceItem>, Vec<Strin
         }
         if !line.starts_with(char::is_whitespace) && (line.ends_with(':') || line.ends_with('：')) {
             current_adapter = line
-                .trim_end_matches(|c| c == ':' || c == '：')
+                .trim_end_matches([':', '：'])
                 .trim()
                 .to_string();
             continue;
@@ -200,7 +200,7 @@ pub fn parse_windows_ipconfig(output: &str) -> (Vec<LanInterfaceItem>, Vec<Strin
         }
     }
 
-    interfaces.sort_by(|a, b| b.is_preferred.cmp(&a.is_preferred));
+    interfaces.sort_by_key(|a| std::cmp::Reverse(a.is_preferred));
     (interfaces, skipped)
 }
 

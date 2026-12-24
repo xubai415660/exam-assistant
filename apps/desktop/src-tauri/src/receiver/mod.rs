@@ -205,7 +205,7 @@ pub struct ReceiverTestPushResult {
 
 #[derive(Debug, Clone)]
 pub enum ReceiverStreamSignal {
-    Update(ReceiverEntry),
+    Update(Box<ReceiverEntry>),
     Meta(u64),
 }
 
@@ -850,7 +850,9 @@ impl ReceiverService {
             let _ = self.stream_tx.send(ReceiverStreamSignal::Meta(mseq));
         }
         if let Some(pushed) = push_entry_opt {
-            let _ = self.stream_tx.send(ReceiverStreamSignal::Update(pushed));
+            let _ = self
+                .stream_tx
+                .send(ReceiverStreamSignal::Update(Box::new(pushed)));
         }
 
         // 若启用了 MiPush 且属于有效答案，异步后台发送（不阻塞接口响应）
@@ -905,7 +907,9 @@ impl ReceiverService {
         };
         let seq = entry.0.seq;
         let cleared = entry.1;
-        let _ = self.stream_tx.send(ReceiverStreamSignal::Update(entry.0));
+        let _ = self
+            .stream_tx
+            .send(ReceiverStreamSignal::Update(Box::new(entry.0)));
         (seq, cleared)
     }
 

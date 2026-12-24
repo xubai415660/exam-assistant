@@ -100,7 +100,7 @@ pub fn resolve_android_apk_path(app: Option<&AppHandle>) -> Option<PathBuf> {
                 (mtime, p)
             })
             .collect();
-        apks.sort_by(|a, b| b.0.cmp(&a.0));
+        apks.sort_by_key(|a| std::cmp::Reverse(a.0));
         if let Some((_, latest)) = apks.into_iter().next() {
             return Some(latest);
         }
@@ -415,7 +415,7 @@ async fn handle_get_stream(
                             let evt = Event::default()
                                 .id(last_seq.to_string())
                                 .event("update")
-                                .data(serde_json::to_string(&entry).unwrap_or_default());
+                                .data(serde_json::to_string(entry.as_ref()).unwrap_or_default());
                             if tx.send(Ok(evt)).await.is_err() {
                                 break;
                             }

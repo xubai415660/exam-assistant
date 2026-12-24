@@ -2029,18 +2029,18 @@ chrome.runtime.onConnect.addListener((port) => {
           Array.isArray(msg.extractedQuestions) && msg.extractedQuestions.length === 1
             ? msg.extractedQuestions[0]
             : null;
+        const solveReqId = crypto.randomUUID();
+        // 严格对齐 packages/protocol/src/index.ts BridgeSolveRequest
         const proxyResp = await lucidDesktopBridge.proxySolve({
-          requestId: crypto.randomUUID(),
-          imageBase64: captured.dataUrl,
-          pageQuestion: singleExtracted
-            ? {
-                stem: singleExtracted.stem || "",
-                options: Array.isArray(singleExtracted.options) ? singleExtracted.options : [],
-                type: singleExtracted.type || ""
-              }
-            : null,
-          triggerLabel: (msg.triggerLabel || "").slice(0, 160),
-          mode,
+          requestId: solveReqId,
+          imageDataUrl: captured.dataUrl,
+          questionText: singleExtracted?.stem ? String(singleExtracted.stem) : undefined,
+          options: Array.isArray(singleExtracted?.options)
+            ? singleExtracted.options
+                .map((opt) => (typeof opt === "string" ? opt : String(opt?.text || "")))
+                .filter(Boolean)
+            : undefined,
+          layout: effectiveLayout === "multi" ? "multi" : "single",
           forceModel: Boolean(msg.preferBackup)
         });
         if (!isCurrent()) return;
@@ -2054,7 +2054,7 @@ chrome.runtime.onConnect.addListener((port) => {
           qtype: proxyResp.qtype || "",
           reason: proxyResp.reason || ""
         };
-        const model = proxyResp.model || "知微桌面端";
+        const model = proxyResp.displayModel || proxyResp.model || "知微桌面端";
         const usedBackup = Boolean(proxyResp.usedBackup);
         const badgeExtra =
           proxyResp.source === "bank" ? "桌面题库" : usedBackup ? "备线" : "桌面代理";
@@ -2067,6 +2067,7 @@ chrome.runtime.onConnect.addListener((port) => {
           showLatestResult(summary, timestamp, model),
           finishDelivery({
             ...summary,
+            requestId: solveReqId,
             status: "done",
             model,
             usedBackup,
@@ -2199,13 +2200,11 @@ chrome.runtime.onConnect.addListener((port) => {
         }),
         lucidDesktopBridge.reportResult({
           requestId: crypto.randomUUID(),
-          triggerLabel: (msg.triggerLabel || "").slice(0, 160),
+          status: "done",
           answer: summary.answer || "",
-          qtype: summary.qtype || "",
           reason: summary.reason || "",
-          model: model.slice(0, 160),
-          usedBackup,
-          source: mixedBankReport ? "hybrid" : "model",
+          questionText: summary.question || "",
+          displayModel: model.slice(0, 160),
           timestamp
         })
       ]);

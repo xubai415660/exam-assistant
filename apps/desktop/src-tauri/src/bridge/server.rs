@@ -133,28 +133,35 @@ impl BridgeAppState {
     }
 
     #[allow(irrefutable_let_patterns)]
-    fn push_hud(&self, payload: &HudDisplayPayload, ensure_visible: bool) {
+    fn push_hud(
+        &self,
+        payload: &HudDisplayPayload,
+        ensure_visible: bool,
+        forward_receiver_request_id: Option<&str>,
+    ) {
         if let BridgeRuntime::Tauri(app) = &*self.runtime {
             let win_ctrl = app.state::<WindowController>();
             if ensure_visible {
                 let _ = show_hud(app, &win_ctrl);
             }
             let _ = app.emit("lucid:hud-payload", payload);
-            if let Some(receiver) =
-                app.try_state::<std::sync::Arc<crate::receiver::ReceiverService>>()
-            {
-                receiver.publish_answer(crate::receiver::IncomingAnswerPayload {
-                    status: Some(payload.status.clone()),
-                    answer: Some(payload.answer.clone()),
-                    qtype: Some(payload.qtype.clone()),
-                    reason: Some(payload.reason.clone()),
-                    question: Some(payload.question.clone()),
-                    label: Some(payload.source_label.clone()),
-                    model: Some(payload.model.clone()),
-                    timestamp: Some(payload.timestamp),
-                    request_id: payload.record_id.clone(),
-                    ..Default::default()
-                });
+            if let Some(req_id) = forward_receiver_request_id {
+                if let Some(receiver) =
+                    app.try_state::<std::sync::Arc<crate::receiver::ReceiverService>>()
+                {
+                    receiver.publish_answer(crate::receiver::IncomingAnswerPayload {
+                        status: Some(payload.status.clone()),
+                        answer: Some(payload.answer.clone()),
+                        qtype: Some(payload.qtype.clone()),
+                        reason: Some(payload.reason.clone()),
+                        question: Some(payload.question.clone()),
+                        label: Some(payload.source_label.clone()),
+                        model: Some(payload.model.clone()),
+                        timestamp: Some(payload.timestamp),
+                        request_id: Some(req_id.to_string()),
+                        ..Default::default()
+                    });
+                }
             }
         }
     }
@@ -657,6 +664,7 @@ async fn handle_bridge_solve(
                                         used_backup: Some(false),
                                     },
                                     true,
+                                    Some(&req.request_id),
                                 );
                             }
 
@@ -793,7 +801,7 @@ async fn handle_bridge_solve(
     match done_res {
         Ok(done) => {
             if forward_hud {
-                state.push_hud(&done.hud_payload, true);
+                state.push_hud(&done.hud_payload, true, Some(&req.request_id));
             }
             with_cors(
                 Json(json!({
@@ -902,6 +910,7 @@ async fn handle_bridge_report(
                 used_backup: Some(false),
             },
             true,
+            Some(&req.request_id),
         );
     }
 
@@ -1066,6 +1075,7 @@ async fn handle_legacy_answer(
                 used_backup: Some(used_backup),
             },
             true,
+            None,
         );
     }
 
@@ -1108,6 +1118,7 @@ async fn handle_legacy_clear_history(
             used_backup: Some(false),
         },
         false,
+        None,
     );
     with_cors(Json(json!({ "ok": true })).into_response(), origin)
 }
@@ -1466,6 +1477,28 @@ mod tests {
             })
             .unwrap();
         assert_eq!(bridge_records, 1);
+
+        // 验证 /bridge/report 按 packages/protocol 字段回传结果落库
+        let report_resp = client
+            .post(format!("{base}/bridge/report"))
+            .header("Origin", ext_origin)
+            .header(BRIDGE_TOKEN_HEADER, &pair_json.bridge_token)
+            .json(&json!({
+                "requestId": "ext-report-1",
+                "status": "done",
+                "answer": "A",
+                "reason": "离线模式回传验证",
+                "questionText": "离线回传测试题",
+                "displayModel": "qwen3-vl-plus",
+                "timestamp": 1700000000000_i64
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(report_resp.status(), StatusCode::OK);
+        let report_json: Value = report_resp.json().await.unwrap();
+        assert_eq!(report_json["ok"], true);
+        assert!(report_json["recordId"].as_str().is_some());
 
         // 建立真实 SSE 连接 -> 吊销授权 -> SSE 必须立刻收到 revoked 并断开
         let sse_resp = client

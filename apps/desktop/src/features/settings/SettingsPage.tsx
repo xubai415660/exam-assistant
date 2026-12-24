@@ -15,7 +15,7 @@ import {
   Trash2,
   Upload
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ipc,
   isTauriRuntime,
@@ -47,6 +47,7 @@ export function SettingsPage({
   const [busy, setBusy] = useState("");
   const [toast, setToast] = useState<{ kind: "ok" | "warn" | "err"; text: string } | null>(null);
   const [confirmPurge, setConfirmPurge] = useState(false);
+  const toastTimerRef = useRef<number | null>(null);
 
   const loadSettings = async () => {
     if (!isTauriRuntime()) return;
@@ -60,12 +61,21 @@ export function SettingsPage({
 
   useEffect(() => {
     void loadSettings();
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
   }, []);
 
   const showToast = (kind: "ok" | "warn" | "err", text: string) => {
     setToast({ kind, text });
-    setTimeout(() => {
-      setToast((prev) => (prev?.text === text ? null : prev));
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToast(null);
     }, 5000);
   };
 

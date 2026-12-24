@@ -99,7 +99,7 @@ pub fn get_capture_retention_days(db: &Database) -> i64 {
 }
 
 pub fn set_capture_retention_days(db: &Database, days: i64) -> Result<i64, String> {
-    if days < -1 || days > 3650 {
+    if !(-1..=3650).contains(&days) {
         return Err("原图保留天数超出允许范围（-1 表示永久，0 表示不保留，1–3650 天）。".into());
     }
     db.set_setting("capture_retention_days", &days.to_string())?;

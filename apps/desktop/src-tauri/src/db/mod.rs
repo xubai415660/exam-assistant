@@ -308,8 +308,22 @@ impl Database {
             .map_err(|e| format!("初始化默认供应商失败: {e}"))?;
         }
 
+        type DefaultModelSeed<'a> = (
+            &'a str,
+            &'a str,
+            &'a str,
+            &'a str,
+            Option<i32>,
+            i32,
+            &'a str,
+            Option<f64>,
+            Option<f64>,
+            Option<f64>,
+            Option<f64>,
+        );
+
         // 初始化内置默认模型与官方参考单价（INSERT OR IGNORE 保留用户自定义）
-        let default_models: &[(&str, &str, &str, &str, Option<i32>, i32, &str, Option<f64>, Option<f64>, Option<f64>, Option<f64>)] = &[
+        let default_models: &[DefaultModelSeed<'_>] = &[
             ("preset-deepseek-flash", "deepseek", "deepseek-flash", "DeepSeek Flash", Some(1), 1, "CNY", Some(1.0), Some(4.0), Some(0.1), None),
             ("preset-deepseek-chat", "deepseek", "deepseek-chat", "DeepSeek Chat", Some(0), 0, "CNY", Some(2.0), Some(8.0), Some(0.2), None),
             ("preset-qwen3-vl-plus", "qwen", "qwen3-vl-plus", "Qwen3-VL-Plus", Some(1), 1, "CNY", Some(2.0), Some(6.0), Some(0.2), None),
@@ -486,7 +500,7 @@ impl Database {
         let integrity: String = src_conn
             .query_row("PRAGMA integrity_check", [], |r| r.get(0))
             .map_err(|e| format!("校验备份数据库完整性失败: {e}"))?;
-        if integrity.to_ascii_lowercase() != "ok" {
+        if !integrity.eq_ignore_ascii_case("ok") {
             return Err(format!("备份数据库完整性校验失败: {integrity}"));
         }
         let mut dst_conn = self.conn.lock().map_err(|e| e.to_string())?;

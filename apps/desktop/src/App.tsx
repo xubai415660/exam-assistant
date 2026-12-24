@@ -133,17 +133,17 @@ export default function App() {
     }
   };
 
-  const refreshBridge = async () => {
+  const refreshBridge = async (redetectBrowsers = false) => {
     if (!isTauriRuntime()) return;
     try {
-      const [status, detected, receiverSnap] = await Promise.all([
+      const [status, receiverSnap, detected] = await Promise.all([
         ipc.getBridgeStatus(),
-        ipc.detectBrowsers(),
-        ipc.getReceiverPairing()
+        ipc.getReceiverPairing(),
+        redetectBrowsers ? ipc.detectBrowsers() : Promise.resolve(null)
       ]);
       setBridgeStatus(status);
-      setBrowsers(detected);
       setReceiverStatus(receiverSnap);
+      if (detected) setBrowsers(detected);
     } catch {
       // ignore during preview
     }
@@ -1116,6 +1116,19 @@ export default function App() {
                                   配置 ↗
                                 </button>
                               )}
+                            {item.id === "receiver" && item.level !== "ok" && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setHealthMenuOpen(false);
+                                  setNav("connect");
+                                }}
+                                className="shrink-0 font-medium"
+                                style={{ color: "var(--accent-primary)" }}
+                              >
+                                多端协同 ↗
+                              </button>
+                            )}
                           </div>
                         </div>
                       );
@@ -1396,7 +1409,7 @@ export default function App() {
               latestHandshake={latestHandshake}
               installModalOpen={installModalOpen}
               onSetInstallModalOpen={setInstallModalOpen}
-              onRefreshBridge={refreshBridge}
+              onRefreshBridge={() => refreshBridge(true)}
             />
           )}
 

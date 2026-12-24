@@ -235,7 +235,6 @@
     const cleanNonce = String(pairNonce || "").trim();
     if (!cleanNonce) return { ok: false, error: "配对码为空" };
     await persistState({ status: "pairing", lastError: "" });
-    const manifestVer = chrome.runtime.getManifest?.().version || "2.5";
     const res = await fetchJsonWithTimeout(
       `${BRIDGE_BASE}/bridge/pair`,
       {
@@ -244,11 +243,11 @@
           "Content-Type": "application/json",
           Accept: "application/json"
         },
+        // 严格对齐 packages/protocol/src/index.ts BridgePairRequest
         body: JSON.stringify({
           pairNonce: cleanNonce,
-          browser: detectBrowserLabel(),
           extensionId: chrome.runtime.id,
-          extensionVersion: manifestVer
+          browserName: detectBrowserLabel()
         })
       },
       5000
@@ -419,13 +418,24 @@
 
     const run = (async () => {
       try {
-        const health = await fetchJsonWithTimeout(`${BRIDGE_BASE}/bridge/health`, { method: "GET" }, 2500);
+        // 显式携带自定义头确保 MV3 Service Worker 稳定发送 Origin: chrome-extension://... 并返回 paired 状态
+        const health = await fetchJsonWithTimeout(
+          `${BRIDGE_BASE}/bridge/health`,
+          {
+            method: "GET",
+            headers: {
+              Accept: "application/json",
+              [TOKEN_HEADER]: state.bridgeToken || "probe"
+            }
+          },
+          2500
+        );
         if (!health.ok || !health.data?.ok) {
           throw new Error("桌面端桥接服务未响应");
         }
         await persistState({
-          desktopVersion: health.data.version || "",
-          syncMode: health.data.syncMode === "full_offline" ? "full_offline" : state.syncMode
+          desktopVersion: health.data.appVersion || "",
+          configVersion: Number(health.data.configVersion) || state.configVersion
         });
 
         // 1. 若用户手动输入了配对码，直接执行配对
@@ -552,8 +562,19 @@
   }
 
   async function testDesktopProxyHealth() {
+    await ensureHydrated();
     const start = Date.now();
-    const health = await fetchJsonWithTimeout(`${BRIDGE_BASE}/bridge/health`, { method: "GET" }, 3000);
+    const health = await fetchJsonWithTimeout(
+      `${BRIDGE_BASE}/bridge/health`,
+      {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          [TOKEN_HEADER]: state.bridgeToken || "probe"
+        }
+      },
+      3000
+    );
     const latencyMs = Date.now() - start;
     if (!health.ok || !health.data?.ok) {
       return { success: false, error: "无法连接知微桌面端（127.0.0.1:18766）" };

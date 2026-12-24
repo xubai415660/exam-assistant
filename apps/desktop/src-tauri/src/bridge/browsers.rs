@@ -134,7 +134,7 @@ pub fn detect_browsers() -> BrowserDetectionResult {
         }
 
         // 将默认 Chromium 浏览器排到最前
-        browsers.sort_by(|a, b| b.is_default.cmp(&a.is_default));
+        browsers.sort_by_key(|a| std::cmp::Reverse(a.is_default));
         let recommended_browser_id = browsers.first().map(|b| b.id.clone());
 
         BrowserDetectionResult {
