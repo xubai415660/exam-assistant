@@ -348,9 +348,10 @@ pub fn toggle_boss_key(app: &AppHandle, ctrl: &WindowController) -> HudStateSnap
     if should_hide {
         close_crop_overlays(app);
         if let Some(solve_svc) = app.try_state::<SolveService>() {
-            if solve_svc.get_watch_state().enabled {
-                let _ = solve_svc.set_watch_enabled(app, false);
-            }
+            solve_svc.pause_watch_for_boss(app);
+        }
+        if let Some(mock_win) = app.get_webview_window("mock-exam") {
+            let _ = mock_win.hide();
         }
         let main_vis = main_win.as_ref().and_then(|w| w.is_visible().ok()).unwrap_or(false);
         let hud_vis = ctrl.state.lock().unwrap().hud_visible;
@@ -405,6 +406,25 @@ pub fn show_main_window(app: &AppHandle, ctrl: &WindowController) {
         let _ = w.set_focus();
     }
     ctrl.state.lock().unwrap().boss_hidden = false;
+}
+
+/// 打开或聚焦内置离线「模拟考场演练窗」（普通窗口，刻意不排除录屏，用于安全测试框选、自动监测与防录屏浮窗）
+pub fn open_mock_exam_window(app: &AppHandle) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window("mock-exam") {
+        let _ = existing.show();
+        let _ = existing.unminimize();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+    WebviewWindowBuilder::new(app, "mock-exam", WebviewUrl::App("mock-exam.html".into()))
+        .title("知微 · 模拟考场演练沙盒（可安全测试框选与自动监测）")
+        .inner_size(920.0, 700.0)
+        .min_inner_size(720.0, 560.0)
+        .center()
+        .resizable(true)
+        .build()
+        .map_err(|e| format!("打开模拟考场演练窗失败: {e}"))?;
+    Ok(())
 }
 
 pub fn close_crop_overlays(app: &AppHandle) {

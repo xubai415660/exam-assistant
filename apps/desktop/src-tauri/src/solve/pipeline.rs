@@ -76,6 +76,68 @@ pub struct WatchStateSnapshot {
     pub enabled: bool,
     pub has_region: bool,
     pub region: Option<CaptureRegion>,
+    pub paused_by_boss: bool,
+}
+
+/// 64-bit dHash 自动监测稳定帧状态机（800ms 采样 + 连续 2 帧稳定 + ≥6 汉明距离变化 + 1.5s 冷却）
+#[derive(Debug, Clone)]
+pub struct AutoWatchTracker {
+    pub last_solved_dhash: Option<String>,
+    pub prev_sample_dhash: Option<String>,
+    pub stable_streak: u8,
+    pub last_trigger_at_ms: i64,
+    pub stable_max_dist: u32,
+    pub change_min_dist: u32,
+    pub required_streak: u8,
+    pub cooldown_ms: i64,
+}
+
+impl Default for AutoWatchTracker {
+    fn default() -> Self {
+        Self {
+            last_solved_dhash: None,
+            prev_sample_dhash: None,
+            stable_streak: 0,
+            last_trigger_at_ms: -10_000,
+            stable_max_dist: 2,
+            change_min_dist: 6,
+            required_streak: 2,
+            cooldown_ms: 1500,
+        }
+    }
+}
+
+impl AutoWatchTracker {
+    /// 输入一帧新 dHash 与当前单调时间（ms），返回是否应立即触发一次自动识题。
+    pub fn observe(&mut self, dhash: &str, now_ms: i64) -> bool {
+        if let Some(ref prev) = self.prev_sample_dhash {
+            if dhash_distance(prev, dhash) <= self.stable_max_dist {
+                self.stable_streak = self.stable_streak.saturating_add(1);
+            } else {
+                self.stable_streak = 0;
+            }
+        } else {
+            self.stable_streak = 1;
+        }
+        self.prev_sample_dhash = Some(dhash.to_string());
+
+        let changed_from_solved = self
+            .last_solved_dhash
+            .as_deref()
+            .map(|h| dhash_distance(h, dhash) >= self.change_min_dist)
+            .unwrap_or(true);
+
+        if changed_from_solved
+            && self.stable_streak >= self.required_streak
+            && (now_ms - self.last_trigger_at_ms) >= self.cooldown_ms
+        {
+            self.last_solved_dhash = Some(dhash.to_string());
+            self.last_trigger_at_ms = now_ms;
+            self.stable_streak = 0;
+            return true;
+        }
+        false
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -128,6 +190,7 @@ pub struct SolveService {
     active_request_id: AtomicU64,
     active_task: Mutex<Option<ActiveTaskHandle>>,
     watch_enabled: AtomicBool,
+    watch_paused_by_boss: AtomicBool,
     watch_region: Mutex<Option<CaptureRegion>>,
     watch_stop_tx: Mutex<Option<watch::Sender<bool>>>,
     session_cache: Mutex<Option<SessionCacheEntry>>,
@@ -146,6 +209,7 @@ impl SolveService {
             active_request_id: AtomicU64::new(0),
             active_task: Mutex::new(None),
             watch_enabled: AtomicBool::new(false),
+            watch_paused_by_boss: AtomicBool::new(false),
             watch_region: Mutex::new(saved_region),
             watch_stop_tx: Mutex::new(None),
             session_cache: Mutex::new(None),
@@ -212,6 +276,17 @@ impl SolveService {
             enabled: self.watch_enabled.load(Ordering::SeqCst),
             has_region: region.is_some(),
             region,
+            paused_by_boss: self.watch_paused_by_boss.load(Ordering::SeqCst),
+        }
+    }
+
+    /// 老板键隐身时联动暂停自动监测并立即中止在途自动识题任务。
+    pub fn pause_watch_for_boss(&self, app: &AppHandle) {
+        if self.watch_enabled.load(Ordering::SeqCst) {
+            self.watch_paused_by_boss.store(true, Ordering::SeqCst);
+            let _ = self.set_watch_enabled_internal(app, false, true);
+        } else {
+            let _ = self.cancel_active(None, true);
         }
     }
 
@@ -241,6 +316,15 @@ impl SolveService {
         app: &AppHandle,
         enabled: bool,
     ) -> Result<WatchStateSnapshot, String> {
+        self.set_watch_enabled_internal(app, enabled, false)
+    }
+
+    fn set_watch_enabled_internal(
+        &self,
+        app: &AppHandle,
+        enabled: bool,
+        from_boss_pause: bool,
+    ) -> Result<WatchStateSnapshot, String> {
         if enabled && self.watch_region.lock().unwrap().is_none() {
             return Err("请先划定固定监控区后再开启自动监测".into());
         }
@@ -251,6 +335,9 @@ impl SolveService {
         }
 
         self.watch_enabled.store(enabled, Ordering::SeqCst);
+        if !from_boss_pause {
+            self.watch_paused_by_boss.store(false, Ordering::SeqCst);
+        }
         if !enabled {
             // 关闭自动监测立即取消在途自动任务
             let _ = self.cancel_active(None, true);
@@ -260,10 +347,8 @@ impl SolveService {
             let app_clone = app.clone();
 
             tauri::async_runtime::spawn(async move {
-                let mut last_solved_dhash: Option<String> = None;
-                let mut prev_sample_dhash: Option<String> = None;
-                let mut stable_streak: u8 = 0;
-                let mut last_trigger_at = Instant::now() - Duration::from_secs(10);
+                let mut tracker = AutoWatchTracker::default();
+                let started_at = Instant::now();
 
                 loop {
                     tokio::select! {
@@ -295,29 +380,8 @@ impl SolveService {
                         continue;
                     };
 
-                    if let Some(ref prev) = prev_sample_dhash {
-                        if dhash_distance(prev, &dhash) <= 2 {
-                            stable_streak = stable_streak.saturating_add(1);
-                        } else {
-                            stable_streak = 0;
-                        }
-                    } else {
-                        stable_streak = 1;
-                    }
-                    prev_sample_dhash = Some(dhash.clone());
-
-                    let changed_from_solved = last_solved_dhash
-                        .as_deref()
-                        .map(|h| dhash_distance(h, &dhash) >= 6)
-                        .unwrap_or(true);
-
-                    if changed_from_solved
-                        && stable_streak >= 2
-                        && last_trigger_at.elapsed() >= Duration::from_millis(1500)
-                    {
-                        last_solved_dhash = Some(dhash);
-                        last_trigger_at = Instant::now();
-                        stable_streak = 0;
+                    let now_ms = started_at.elapsed().as_millis() as i64;
+                    if tracker.observe(&dhash, now_ms) {
                         let _ = trigger_solve_with_bytes(
                             &app_clone,
                             raw_png,
@@ -1710,5 +1774,32 @@ mod tests {
         assert!(!shot_path.exists());
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn auto_watch_tracker_debounces_motion_and_triggers_on_stable_new_question() {
+        let mut tracker = AutoWatchTracker::default();
+        let frame_a = "0000000000000000";
+        let frame_anim = "0000ffff0000ffff";
+        let frame_b = "ffffffffffffffff";
+
+        // 第 1 帧仅采样不触发，连续 2 帧稳定才触发
+        assert!(!tracker.observe(frame_a, 800));
+        assert!(tracker.observe(frame_a, 1600));
+        // 同一画面保持静止不得重复触发
+        assert!(!tracker.observe(frame_a, 2400));
+        assert!(!tracker.observe(frame_a, 3200));
+        // 翻页抖动动画单帧变化不误触
+        assert!(!tracker.observe(frame_anim, 4000));
+        // 新题 B 到来第 1 帧尚未稳定，第 2 帧（≥1500ms 冷却）触发
+        assert!(!tracker.observe(frame_b, 4800));
+        assert!(!tracker.observe(frame_b, 5600));
+        assert!(tracker.observe(frame_b, 6400));
+        // 刚触发后新画面若在 1500ms 冷却期内不重复触发
+        assert!(!tracker.observe(frame_a, 6800));
+        assert!(!tracker.observe(frame_a, 7200));
+        assert!(!tracker.observe(frame_a, 7600));
+        // 超过冷却期（>= 6400 + 1500 = 7900）且稳定后再次触发
+        assert!(tracker.observe(frame_a, 8000));
     }
 }

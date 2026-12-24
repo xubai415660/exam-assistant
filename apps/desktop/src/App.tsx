@@ -1,5 +1,4 @@
 import {
-  Activity,
   AlertTriangle,
   ArrowLeftRight,
   BarChart3,
@@ -23,7 +22,6 @@ import {
   Shield,
   ShieldAlert,
   Smartphone,
-  Sparkles,
   Stethoscope,
   Sun,
   Zap
@@ -56,6 +54,8 @@ import { QrCodeSvg } from "./features/connect/QrCodeSvg";
 import { HistoryPage } from "./features/history/HistoryPage";
 import { ModelsPage } from "./features/models/ModelsPage";
 import { EFFORT_OPTIONS, effortLabel } from "./features/models/helpers";
+import { OnboardingModal } from "./features/onboarding/OnboardingModal";
+import { SettingsPage } from "./features/settings/SettingsPage";
 import { UsagePage } from "./features/usage/UsagePage";
 import { WorkspacePage, type LiveSolveViewState } from "./features/workspace/WorkspacePage";
 
@@ -102,7 +102,9 @@ export default function App() {
   const [latestHandshake, setLatestHandshake] = useState<BridgeHandshakeEvent | null>(null);
   const [installModalOpen, setInstallModalOpen] = useState(false);
   const [androidQrModalOpen, setAndroidQrModalOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [topbarQrTab, setTopbarQrTab] = useState<"pair" | "apk">("pair");
+  const onboardingCheckedRef = useRef(false);
 
   const isMac = useMemo(
     () => (diag?.os ?? (navigator.platform.toLowerCase().includes("mac") ? "macos" : "windows")) === "macos",
@@ -159,7 +161,8 @@ export default function App() {
         historyPage,
         bridgeSnap,
         browserRes,
-        receiverSnap
+        receiverSnap,
+        maintSettings
       ] = await Promise.all([
         ipc.getDiagnostics(),
         ipc.listBanks(),
@@ -169,7 +172,8 @@ export default function App() {
         ipc.listHistory({}, 0, 12),
         ipc.getBridgeStatus(),
         ipc.detectBrowsers(),
-        ipc.getReceiverPairing()
+        ipc.getReceiverPairing(),
+        ipc.getMaintenanceSettings()
       ]);
       setDiag(next);
       setBanks(bankList);
@@ -181,6 +185,12 @@ export default function App() {
       setBridgeStatus(bridgeSnap);
       setBrowsers(browserRes);
       setReceiverStatus(receiverSnap);
+      if (!onboardingCheckedRef.current) {
+        onboardingCheckedRef.current = true;
+        if (!maintSettings.onboardingCompleted) {
+          setOnboardingOpen(true);
+        }
+      }
       setHistoryRefreshSignal((v) => v + 1);
       setDiagError("");
       const savedTheme = next.hud.themeMode || "system";
@@ -532,7 +542,7 @@ export default function App() {
                 color: "var(--accent-primary)"
               }}
             >
-              M6 Desktop
+              v1.0 Desktop
             </span>
           </div>
         </div>
@@ -1135,7 +1145,7 @@ export default function App() {
             }}
           >
             <Radio size={11} className={watchState?.enabled ? "animate-pulse" : ""} />
-            <span>自动监测</span>
+            <span>{watchState?.pausedByBoss ? "老板键暂停" : "自动监测"}</span>
           </button>
 
           {/* 快捷框选 / 立即识题 */}
@@ -1391,28 +1401,12 @@ export default function App() {
           )}
 
           {nav === "settings" && (
-            <div className="mx-auto flex max-w-[820px] flex-col gap-4">
-              <div className="codex-card flex flex-col gap-2.5 p-6">
-                <div className="flex items-center gap-2">
-                  <Sparkles size={16} style={{ color: "var(--accent-primary)" }} />
-                  <h2 className="text-[16px] font-semibold">
-                    {NAV_ITEMS.find((i) => i.key === nav)?.label}
-                  </h2>
-                </div>
-                <p className="text-[13px] leading-relaxed" style={{ color: "var(--text-secondary)" }}>
-                  M1–M6 阶段已完成桌面底座、本地题库中心、模型路由与流式容灾、三级识题流水线、防录屏 HUD、CC Switch 用量面板、浏览器插件 18766 安全桥接及内置零终端 18765 安卓扫码推送。下一阶段按{" "}
-                  <code className="font-mono-num">prompt/03-Tech-开发文档.md</code> 继续点亮：
-                </p>
-                <div className="mt-1 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <RoadmapPill stage="M7" title="数据备份与打磨发布" desc="全量加密导出/迁移、自动体检完善与双端安装包发布" />
-                  <RoadmapPill stage="v1.0" title="持续演进" desc="三端长期体验打磨、快捷键自定义与多设备协同优化" />
-                </div>
-                <div className="mt-2 flex items-center gap-2 text-[12px]" style={{ color: "var(--text-muted)" }}>
-                  <Activity size={13} />
-                  <span>当前已就绪：Stealth HUD · 三级识题 · 本地题库 · 主备容灾 · 用量热力图 · 插件 18766 · 安卓 18765</span>
-                </div>
-              </div>
-            </div>
+            <SettingsPage
+              diag={diag}
+              onRefreshAll={refreshDiagnostics}
+              onOpenOnboarding={() => setOnboardingOpen(true)}
+              onNavigate={(target) => setNav(target)}
+            />
           )}
         </main>
       </div>
@@ -1425,28 +1419,24 @@ export default function App() {
         onRefresh={refreshBridge}
         onOpenConnectPage={() => setNav("connect")}
       />
-    </div>
-  );
-}
 
-function RoadmapPill({ stage, title, desc }: { stage: string; title: string; desc: string }) {
-  return (
-    <div
-      className="rounded-lg border p-3"
-      style={{ background: "var(--bg-surface-elevated)", borderColor: "var(--border-subtle)" }}
-    >
-      <div className="flex items-center gap-2">
-        <span
-          className="rounded px-1.5 py-0.5 font-mono-num text-[10.5px] font-semibold"
-          style={{ background: "var(--accent-soft)", color: "var(--accent-primary)" }}
-        >
-          {stage}
-        </span>
-        <span className="text-[13px] font-semibold">{title}</span>
-      </div>
-      <p className="mt-1 text-[11.5px]" style={{ color: "var(--text-secondary)" }}>
-        {desc}
-      </p>
+      {/* 3 步首次启动引导 Modal */}
+      <OnboardingModal
+        open={onboardingOpen}
+        onClose={(markCompleted) => {
+          setOnboardingOpen(false);
+          if (markCompleted && isTauriRuntime()) {
+            void ipc.setOnboardingCompleted(true).catch(() => {});
+          }
+        }}
+        diag={diag}
+        banks={banks}
+        providers={providers}
+        receiverStatus={receiverStatus}
+        onRefresh={refreshDiagnostics}
+        onNavigate={(target) => setNav(target)}
+        onOpenAndroidQr={() => setAndroidQrModalOpen(true)}
+      />
     </div>
   );
 }

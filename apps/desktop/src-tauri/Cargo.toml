@@ -17,7 +17,7 @@ cc = "1"
 tauri = { version = "2", features = ["macos-private-api", "tray-icon", "image-png"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-dialog = "2"
-rusqlite = { version = "0.32", features = ["bundled", "modern_sqlite"] }
+rusqlite = { version = "0.32", features = ["bundled", "modern_sqlite", "backup"] }
 keyring = { version = "3", features = ["apple-native", "windows-native"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -37,6 +37,7 @@ url = "2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 axum = "0.8"
 tokio-stream = { version = "0.1", features = ["sync"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.58", features = [

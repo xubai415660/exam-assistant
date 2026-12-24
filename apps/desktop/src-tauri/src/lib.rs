@@ -3,6 +3,7 @@ pub mod bridge;
 pub mod capture;
 pub mod commands;
 pub mod db;
+pub mod maintenance;
 pub mod matcher;
 pub mod models;
 pub mod ocr;
@@ -81,6 +82,16 @@ pub fn run() {
                     let _ = start_receiver_server(&handle).await;
                 });
             }
+            // 启动后异步按保留策略清理过期原图，不阻塞冷启动
+            {
+                let cleanup_handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                    let db = cleanup_handle.state::<Database>();
+                    let solve_svc = cleanup_handle.state::<SolveService>();
+                    let _ = maintenance::run_retention_cleanup(&db, &solve_svc.app_data_dir);
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -94,6 +105,8 @@ pub fn run() {
             commands::window_boss_toggle,
             commands::hud_push_payload,
             commands::permission_open_screen_capture,
+            commands::permission_open_accessibility,
+            commands::window_open_mock_exam,
             commands::ocr_run_sample_probe,
             commands::ocr_capture_screen,
             commands::db_run_self_test,
@@ -169,6 +182,15 @@ pub fn run() {
             commands::receiver::receiver_send_test,
             commands::receiver::receiver_save_mipush,
             commands::receiver::receiver_copy_pair_json,
+            commands::maintenance::maintenance_get_settings,
+            commands::maintenance::maintenance_set_capture_retention,
+            commands::maintenance::maintenance_set_onboarding_completed,
+            commands::maintenance::maintenance_purge_all_captures,
+            commands::maintenance::maintenance_import_extension_config,
+            commands::maintenance::maintenance_seed_mock_exam_bank,
+            commands::maintenance::maintenance_export_backup,
+            commands::maintenance::maintenance_restore_backup,
+            commands::maintenance::maintenance_export_diagnostics,
         ])
         .build(tauri::generate_context!())
         .expect("初始化 知微 · Lucid Desktop 失败");

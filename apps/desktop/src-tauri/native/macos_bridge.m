@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <ApplicationServices/ApplicationServices.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
@@ -209,6 +210,21 @@ int lucid_mac_open_screen_capture_settings(void) {
     __block BOOL opened = NO;
     run_on_main_sync(^{
         NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"];
+        if (url) {
+            opened = [[NSWorkspace sharedWorkspace] openURL:url];
+        }
+    });
+    return opened ? 1 : 0;
+}
+
+int lucid_mac_accessibility_trusted(void) {
+    return AXIsProcessTrusted() ? 1 : 0;
+}
+
+int lucid_mac_open_accessibility_settings(void) {
+    __block BOOL opened = NO;
+    run_on_main_sync(^{
+        NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"];
         if (url) {
             opened = [[NSWorkspace sharedWorkspace] openURL:url];
         }

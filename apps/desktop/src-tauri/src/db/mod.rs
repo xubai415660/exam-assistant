@@ -460,6 +460,52 @@ impl Database {
         Ok(())
     }
 
+    /// 使用 SQLite Online Backup API 导出 WAL 一致性快照文件
+    pub fn backup_to_file(&self, dst_path: &Path) -> Result<(), String> {
+        if let Some(parent) = dst_path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("创建备份目录失败: {e}"))?;
+        }
+        if dst_path.exists() {
+            let _ = std::fs::remove_file(dst_path);
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut dst_conn =
+            Connection::open(dst_path).map_err(|e| format!("创建快照数据库失败: {e}"))?;
+        let backup = rusqlite::backup::Backup::new(&conn, &mut dst_conn)
+            .map_err(|e| format!("初始化 SQLite Online Backup 失败: {e}"))?;
+        backup
+            .run_to_completion(100, std::time::Duration::from_millis(5), None)
+            .map_err(|e| format!("执行 SQLite 在线备份失败: {e}"))?;
+        Ok(())
+    }
+
+    /// 使用 SQLite Online Backup API 从已校验快照在线原子恢复当前数据库
+    pub fn restore_from_file(&self, src_path: &Path) -> Result<(), String> {
+        let src_conn =
+            Connection::open(src_path).map_err(|e| format!("打开备份数据库失败: {e}"))?;
+        let integrity: String = src_conn
+            .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+            .map_err(|e| format!("校验备份数据库完整性失败: {e}"))?;
+        if integrity.to_ascii_lowercase() != "ok" {
+            return Err(format!("备份数据库完整性校验失败: {integrity}"));
+        }
+        let mut dst_conn = self.conn.lock().map_err(|e| e.to_string())?;
+        {
+            let backup = rusqlite::backup::Backup::new(&src_conn, &mut dst_conn)
+                .map_err(|e| format!("初始化恢复句柄失败: {e}"))?;
+            backup
+                .run_to_completion(100, std::time::Duration::from_millis(5), None)
+                .map_err(|e| format!("执行数据库恢复失败: {e}"))?;
+        }
+        dst_conn
+            .pragma_update(None, "journal_mode", "WAL")
+            .map_err(|e| format!("恢复后重新启用 WAL 失败: {e}"))?;
+        dst_conn
+            .pragma_update(None, "foreign_keys", "ON")
+            .map_err(|e| format!("恢复后重新启用外键约束失败: {e}"))?;
+        Ok(())
+    }
+
     /// 端到端自检 WAL 模式、外键级联清理与 FTS5 trigram 中文检索（>=3字与1~2字回退）
     pub fn run_self_test(&self) -> Result<DbSelfTestResult, String> {
         let start = std::time::Instant::now();

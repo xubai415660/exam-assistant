@@ -1,5 +1,6 @@
 pub mod banks;
 pub mod bridge;
+pub mod maintenance;
 pub mod models;
 pub mod receiver;
 pub mod solve;
@@ -11,13 +12,14 @@ use crate::models::router::run_vision_test;
 use crate::models::store::{get_active_route, resolve_route_target, KeyringSecretStore};
 use crate::models::ModelService;
 use crate::ocr::{
-    capture_screen_and_ocr, check_screen_permission, open_screen_permission_settings,
-    run_sample_ocr_probe, OcrProbeResult, ScreenPermissionStatus,
+    capture_screen_and_ocr, check_accessibility_permission, check_screen_permission,
+    open_accessibility_permission_settings, open_screen_permission_settings, run_sample_ocr_probe,
+    AccessibilityPermissionStatus, OcrProbeResult, ScreenPermissionStatus,
 };
 use crate::vault::{run_roundtrip_probe, VaultRoundtripResult};
 use crate::window::{
-    hide_hud, set_hud_opacity, set_hud_protection, set_theme_mode, show_hud, snapshot_state,
-    toggle_boss_key, toggle_hud, HudStateSnapshot, WindowController,
+    hide_hud, open_mock_exam_window, set_hud_opacity, set_hud_protection, set_theme_mode, show_hud,
+    snapshot_state, toggle_boss_key, toggle_hud, HudStateSnapshot, WindowController,
 };
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -32,6 +34,7 @@ pub struct SystemDiagnostics {
     pub db: DbDiagnostics,
     pub hud: HudStateSnapshot,
     pub screen_permission: ScreenPermissionStatus,
+    pub accessibility_permission: AccessibilityPermissionStatus,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -67,7 +70,18 @@ pub fn system_get_diagnostics(
         db: db.diagnostics()?,
         hud: snapshot_state(&app, &win_ctrl),
         screen_permission: check_screen_permission(),
+        accessibility_permission: check_accessibility_permission(),
     })
+}
+
+#[tauri::command]
+pub fn permission_open_accessibility() -> bool {
+    open_accessibility_permission_settings()
+}
+
+#[tauri::command]
+pub fn window_open_mock_exam(app: AppHandle) -> Result<(), String> {
+    open_mock_exam_window(&app)
 }
 
 #[tauri::command]

@@ -31,6 +31,12 @@ export interface ScreenPermissionStatus {
   detail: string;
 }
 
+export interface AccessibilityPermissionStatus {
+  granted: boolean;
+  platform: string;
+  detail: string;
+}
+
 export interface SystemDiagnostics {
   os: string;
   arch: string;
@@ -38,6 +44,7 @@ export interface SystemDiagnostics {
   db: DbDiagnostics;
   hud: HudStateSnapshot;
   screenPermission: ScreenPermissionStatus;
+  accessibilityPermission?: AccessibilityPermissionStatus;
 }
 
 export interface OcrLine {
@@ -377,6 +384,7 @@ export interface WatchStateSnapshot {
   enabled: boolean;
   hasRegion: boolean;
   region: CaptureRegion | null;
+  pausedByBoss?: boolean;
 }
 
 export interface BankHitRecord {
@@ -855,6 +863,61 @@ export interface ReceiverTestPushResult {
   mipush: MiPushSendResult | null;
 }
 
+// === M7: 自动监测、模拟考场、旧版迁移、本地备份与脱敏诊断 ===
+
+export interface MaintenanceSettings {
+  captureRetentionDays: number;
+  onboardingCompleted: boolean;
+  captureFileCount: number;
+  captureTotalBytes: number;
+}
+
+export interface PurgeCapturesResult {
+  removedFiles: number;
+  freedBytes: number;
+}
+
+export interface LegacyConfigImportResult {
+  importedPrimary: boolean;
+  importedBackup: boolean;
+  primaryModel: string;
+  backupModel: string;
+  providerIds: string[];
+  syllabusImported: boolean;
+  configVersion: number;
+  warnings: string[];
+}
+
+export interface BackupManifest {
+  format: string;
+  schemaVersion: number;
+  appVersion: string;
+  exportedAt: number;
+  dbSha256: string;
+  includesSecrets: boolean;
+  includesCaptures: boolean;
+  captureFiles: number;
+}
+
+export interface BackupExportResult {
+  outputPath: string;
+  totalBytes: number;
+  manifest: BackupManifest;
+}
+
+export interface BackupRestoreResult {
+  ok: boolean;
+  restoredCaptures: number;
+  preRestoreBackupPath: string;
+  manifest: BackupManifest;
+}
+
+export interface DiagnosticsExportResult {
+  outputPath: string;
+  logCount24h: number;
+  totalBytes: number;
+}
+
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
@@ -871,6 +934,8 @@ export const ipc = {
   pushHudPayload: (payload: HudDisplayPayload, ensureVisible = true) =>
     invoke<HudStateSnapshot>("hud_push_payload", { payload, ensureVisible }),
   openScreenCaptureSettings: () => invoke<boolean>("permission_open_screen_capture"),
+  openAccessibilitySettings: () => invoke<boolean>("permission_open_accessibility"),
+  openMockExamWindow: () => invoke<void>("window_open_mock_exam"),
   runSampleOcrProbe: (sampleText?: string) => invoke<OcrProbeResult>("ocr_run_sample_probe", { sampleText }),
   captureScreenAndOcr: () => invoke<OcrProbeResult>("ocr_capture_screen"),
   runDbSelfTest: () => invoke<DbSelfTestResult>("db_run_self_test"),
@@ -1047,6 +1112,23 @@ export const ipc = {
       appSecret: appSecret === undefined ? null : appSecret
     }),
   copyReceiverPairJson: () => invoke<string>("receiver_copy_pair_json"),
+
+  // M7: 迁移、备份、原图清理与 24h 脱敏诊断
+  getMaintenanceSettings: () => invoke<MaintenanceSettings>("maintenance_get_settings"),
+  setCaptureRetention: (days: number) =>
+    invoke<MaintenanceSettings>("maintenance_set_capture_retention", { days }),
+  setOnboardingCompleted: (completed: boolean) =>
+    invoke<boolean>("maintenance_set_onboarding_completed", { completed }),
+  purgeAllCaptures: () => invoke<PurgeCapturesResult>("maintenance_purge_all_captures"),
+  importLegacyExtensionConfig: (filePath: string) =>
+    invoke<LegacyConfigImportResult>("maintenance_import_extension_config", { filePath }),
+  seedMockExamBank: () => invoke<BankSummary>("maintenance_seed_mock_exam_bank"),
+  exportLucidBackup: (outputPath: string, includeCaptures: boolean) =>
+    invoke<BackupExportResult>("maintenance_export_backup", { outputPath, includeCaptures }),
+  restoreLucidBackup: (backupPath: string) =>
+    invoke<BackupRestoreResult>("maintenance_restore_backup", { backupPath }),
+  exportDiagnosticsBundle: (outputPath: string) =>
+    invoke<DiagnosticsExportResult>("maintenance_export_diagnostics", { outputPath }),
 
   onHudState: (cb: (snap: HudStateSnapshot) => void): Promise<UnlistenFn> =>
     listen<HudStateSnapshot>("lucid:hud-state", (e) => cb(e.payload)),
