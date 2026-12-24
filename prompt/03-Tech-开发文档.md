@@ -172,38 +172,53 @@ flowchart TB
 | :--- | :--- | :--- |
 | `GET /bridge/health` | 扩展 Origin | 返回 `{ ok, appVersion, configVersion, supportedModes: ["desktop_proxy", "full_offline"], paired }` |
 | `POST /bridge/pair` | `pairNonce` | 校验 `{ pairNonce, extensionId, browserName }`，签发持久化 `bridgeToken` 并写入 `paired_clients` |
-| `GET /bridge/config` | `X-Lucid-Bridge-Token` | 返回生效配置快照：`configVersion`、`syncMode`、`primary`、`backup`、`reasoningEffort`、`imageDetail`、`syllabusMode`、`customPrompt`、`autoRecognizeEnabled`、`enabledBankCount`；**默认 `desktop_proxy` 模式不返回任何 `apiKey`**，仅在用户显式授权 `full_offline` 模式时下发兼容扩展 `DEFAULT_CONFIG` 的完整密钥字段 |
-| `GET /bridge/events` | `X-Lucid-Bridge-Token` | SSE 长连接；桌面端改模型/考纲/题库/启停/吊销时实时推送 `config_updated`、`status_updated`、`bank_updated`、`revoked` 事件 |
-| `POST /bridge/solve` | `X-Lucid-Bridge-Token` | **`desktop_proxy` 代理识题**：插件提交截图或题目文本 → 桌面端统一走本地 SQLite 题库 + VLM 容灾流水线 → SSE/JSON 回传插件，同时写入 `solve_records`（`trigger_source='bridge'`）与 `api_request_logs` 并同步推送防录屏浮窗与手机端 |
-| `POST /bridge/report` | `X-Lucid-Bridge-Token` | **`full_offline` 结果回报**：插件自行调用模型后上报结果与可选 `usage`，同步上屏 HUD、归档历史并转发手机端 |
+| `GET /bridge/config` | `X-Lucid-Bridge-Token` | 返回生效配置快照：`configVersion`、`syncMode`、`solveMode`（`bank_only`/`hybrid`/`model_only`）、`primary`、`backup`、`reasoningEffort`、`imageDetail`、`syllabusMode`、`customPrompt`、`autoRecognizeEnabled`、`enabledBankCount`、`totalEnabledQuestions`、`banksVersion` 以及 `receiver`（手机/APK 接收端地址、运行态、在线设备数与推送开关）；**默认 `desktop_proxy` 模式不返回任何 `apiKey`**，仅在用户显式授权 `full_offline` 模式时下发兼容扩展 `DEFAULT_CONFIG` 的完整密钥字段 |
+| `GET /bridge/banks` | `X-Lucid-Bridge-Token` | **题库全量/增量同步**：支持 `?sinceVersion=<v>`，返回 `banksVersion` 与全部已启用题库的完整题目、选项、答案与考点解析（供插件写入 IndexedDB 实现离线/本地毫秒级匹配） |
+| `POST /bridge/banks/push` | `X-Lucid-Bridge-Token` | （可选）将插件端本地导入的题库增量推送回桌面端 SQLite 并触发索引重建 |
+| `GET /bridge/history` | `X-Lucid-Bridge-Token` | **答案与解析拉取**：返回桌面端最近 N 条识题记录（含题干、选项、最终答案、考点解析、命中来源、模型与耗时），供插件打开时双向对齐历史 |
+| `GET /bridge/events` | `X-Lucid-Bridge-Token` | SSE 长连接；桌面端改模型/考纲/题库/启停/吊销/产出新识题结果时实时推送 `config_updated`、`status_updated`、`bank_updated`、`solve_synced`、`revoked` 事件 |
+| `POST /bridge/solve` | `X-Lucid-Bridge-Token` | **`desktop_proxy` 代理识题**：支持透传结构化 `options: [{ letter, text }]`（保留真实 `A–F` 字母，严禁丢字母按索引重排）、同屏多题 `questions[]` 与 `solveMode`（`bank_only` / `hybrid` / `model_only`）→ 桌面端严格按模式走 SQLite 题库 + VLM 容灾 → 回传答案、解析、未命中原因与换序映射明细 `mappedOptions`，同时写入 `solve_records`（`trigger_source='bridge'`）与 `api_request_logs` 并广播 HUD 与手机端 |
+| `POST /bridge/report` | `X-Lucid-Bridge-Token` | **`full_offline` / 本地题库结果回报**：插件自行作答（含本地题库命中或模型作答）后将完整题干、选项、答案、考点解析与可选 `usage` 上报桌面端，同步上屏 HUD、归档 `solve_records` 并推送安卓 APK |
 | `GET /install-guide` | 本机回环 | 本地静态安装引导页（协议拦截时的图文降级页），不含任何密钥或配置 |
 | `POST /answer` · `/status` · `/clear-history` · `/window` · `GET /health` | 扩展 Origin / 回环 | **向后兼容层**：100% 兼容既有 v2.5 插件直接推送答案至新版桌面防录屏浮窗 |
 
-- **扩展端最小增量适配（`apps/extension/`，原 `chrome-extension/`）**：
-  - 新增 `desktop-bridge.js`（由 `background.js` 通过 `importScripts` 引入，**零新增 `manifest.json` 权限**）：负责启动/唤醒时探测 `127.0.0.1:18766/bridge/health`、维护 `bridgeToken`、监听 `/bridge/events` SSE 并将配置精确映射到现有 `chrome.storage.local` 的 `apiConfig`（`endpoint`/`apiKey`/`model`/`reasoningEffort`/`imageDetail`/`backupEnabled`/`backupEndpoint`/`backupApiKey`/`backupModel`/`backupEffort`）及 `syllabusMode`/`customPrompt`/`autoRecognizeEnabled`/`webhookUrl`；
-  - `popup.html` / `popup.js` 增量展示桌面端连接徽章与当前模式（代理模式隐藏明文 Key 输入框并注明“由知微桌面端托管”）；桌面端离线时平滑退回本地缓存配置。
+- **扩展端增量适配与匹配引擎修复（`apps/extension/`）**：
+  - `desktop-bridge.js`（由 `background.js` `importScripts` 引入，**零新增 `manifest.json` 权限**）：除 `config` / SSE 外，补齐一键全量同步（`/bridge/config` + `/bridge/banks` 写入 IndexedDB + `/bridge/history` 拉齐解析 + 监听 `solve_synced` 实时回显桌面新结果），同步映射手机/APK 接收地址 `webhookUrl` 与开关。
+  - **题库优先与选项换序乱序根因修复**：
+    1. `content.js`：重构 DOM 选项提取逻辑，优先按语义选项容器（`label`、`[role="radio"]`、`[role="checkbox"]`、选项项节点）提取 `{ letter, text }`（扩展支持 `A–F`），解决双列/2×2 网格选项顺序错乱与截断误判；
+    2. `question-bank-matcher.js`：构建索引时对题库选项执行 `stripLeadingOptionLabel` 统一去前导字母，支持 `A–F` 答案字母，补齐与 Rust `matcher/mod.rs` 对齐的**安全轻度容错匹配**（题干相似度 ≥ 0.92、选项相似度 ≥ 0.90 且数字/否定词 100% 一致），并返回结构化未命中原因 `missReason` 与换序核对明细 `mappedOptions`；
+    3. `background.js` & `bridge/server.rs`：接入 `solveMode`（`bank_only` / `hybrid` / `model_only`）；代理请求 `/bridge/solve` 必须透传 `{ letter, text }[]` 与多题 `questions[]`，**彻底移除 `server.rs` 按数组下标硬猜 `A/B/C/D` 的逻辑**（仅向后兼容旧版纯字符串数组）；
+  - `popup.html` / `popup.js` / `content.js`（通道 C）/ `question-bank/`：按 `02-Design` 第 7 节落地 **Apple Liquid Glass × Codex** 深浅双主题重塑，首屏提供模式三段开关、一键全量同步按钮、未命中诊断与换序选项文本核对条。
 
 #### 3.5.3 内置免终端安卓 APK / Web 接收服务（`0.0.0.0:18765`，100% 兼容既有 v2.5 APK）
-1. **Axum HTTP/SSE 路由全量对齐 `phone_receiver.py`**：
-   - 读取/鉴权接口（支持 `?token=<token>` 或 `X-Token`）：`GET /api/state`、`GET /latest`（支持 `receiverId`/`since`/`wait` 最长 15s 长轮询）、`GET /api/meta`、`GET /api/stream`（SSE 事件名严格为 `state`、`meta`、`update`、`heartbeat`）、`POST /api/history/clear`、`GET /` & `/index.html` & `/app.webmanifest`（内置自适应 Web App）；
-   - 本机写入接口：`POST /answer`、`POST /status`、`POST /clear-history`（严格限制本机回环 + 扩展 Origin，公网隧道仅允许只读）；
-   - 新增下载路由：`GET /download/android.apk?token=<token>`（提供随桌面端打包或 `releases/` 内的 APK 文件，供手机局域网扫码直接安装）。
-2. **配对二维码严格兼容协议**：
+1. **进程内原生宿主与零黑框硬约束（Axum + Tokio）**：
+   - `18765` 接收服务必须由 Tauri 桌面端进程内 Rust 原生运行，**严禁弹出终端窗口、严禁调用 Python 或 `legacy/anti-record-receiver/` 脚本**；
+   - 默认配置 `receiver_auto_start = true`，在 Tauri `setup` 阶段自动后台拉起并在主窗隐藏至托盘时持续存活；
+   - 路由全量对齐 `phone_receiver.py`：
+     - 读取/鉴权接口（支持 `?token=<token>` 或 `X-Token`）：`GET /api/state`、`GET /latest`（支持 `receiverId`/`since`/`wait` 最长 15s 长轮询）、`GET /api/meta`、`GET /api/stream`（SSE 事件名严格为 `state`、`meta`、`update`、`heartbeat`）、`POST /api/history/clear`、`GET /` & `/index.html` & `/app.webmanifest`（静态挂载 `apps/android/web/` 内置自适应 Web App）；
+     - 本机写入接口：`POST /answer`、`POST /status`、`POST /clear-history`（严格限制本机回环 + 扩展 Origin，公网隧道仅允许只读）；
+     - 新增下载路由：`GET /download/android.apk?token=<token>`（提供随桌面端打包或 `releases/` 内的 APK 文件，供手机局域网扫码直接安装）。
+2. **配对二维码严格兼容协议与口令持久化**：
+   - **一次配对、重启免重扫**：首次启动生成高熵随机口令并持久化至 SQLite `app_settings`（键如 `receiver_token`），客户端重启后沿用同一口令使已配对手机自动重连；调用 `receiver_rotate_token` 时立即生成新口令、落库并主动切断所有旧 SSE 连接。
    - 沿用现有 v2.5 APK 解析格式：
      - `pair = {"lanUrl": lan_url, "publicUrl": public_url, "token": token}`
      - `fragment = base64url_nopad(utf8(json(pair)))`
      - `qr_content = "{target}/?token={token}#pair={fragment}"`（`target` 优先取 `publicUrl`，否则 `lanUrl`）
-   - 前端使用轻量纯本地库（如 `qrcode` 生成 SVG）直接渲染高清矢量二维码，零外网依赖。
+   - 前端使用轻量纯本地库（如 `qrcode` 生成 SVG）在多端协同页、顶栏快捷浮层与托盘亮码弹层直接渲染高清矢量二维码，零外网依赖。
 3. **物理网卡过滤与候选列表**：
    - Rust 端完整移植 `usable_lan_ip`（过滤 loopback、link-local、`198.18.0.0/15`、Clash/TUN、Docker、VMware、Hyper-V、WSL 等虚拟/代理网卡），向前端返回默认推荐 IP 与全部候选物理 IPv4 列表，支持下拉手动切换并实时重绘二维码。
-4. **Cloudflared Quick Tunnel 子进程托管**：
-   - Tokio 异步子进程拉起 `cloudflared tunnel --url http://127.0.0.1:18765 --protocol <auto|http2|quic>`；
+4. **Cloudflared Quick Tunnel 无黑框子进程托管**：
+   - 仅当用户显式开启公网穿透时，使用 Tokio 异步子进程静默拉起 `cloudflared tunnel --url http://127.0.0.1:18765 --protocol <auto|http2|quic>`；**Windows 平台必须设置 `creation_flags(0x08000000)`（`CREATE_NO_WINDOW`）严防闪现/弹出黑框**，macOS 通过后台管道静默捕获 stderr；
    - 流式解析 stderr 捕获 `https://*.trycloudflare.com` 后更新 `public_url`，并通过 Tauri Event `receiver:pairing_updated` 实时推送前端刷新双链路二维码；
    - 监听开关关闭与桌面端退出钩子，严格 `kill` 并 `wait` 子进程，杜绝孤儿进程残留。
 5. **MiPush 原生化与密钥安全**：
    - 移植 `mi_push.py` HTTP 推送逻辑至 Rust `reqwest`；`AppSecret` 存入系统钥匙串（Account：`mipush:app_secret`），`RegID` / `ChannelID` / `TemplateID` 存入 `app_settings`，保存即热生效，彻底消除终端环境变量。
 6. **端口冲突与优雅降级**：
    - 绑定 `18765` / `18766` 遇到 `AddrInUse` 时返回结构化错误码与提示文案（常见于旧版 Python 终端接收端尚未退出），支持前端重新检测或修改监听端口。
+7. **移动端 UI 单一源与 APK 样式重打包路径**：
+   - 现有 `releases/exam-assistant-v2.5-android-debug.apk` 为 Capacitor 混合应用（原生插件：`@capacitor/barcode-scanner`、`haptics`、`network`、`keep-awake`），UI 位于 `assets/public/`；
+   - 提取后的静态资源统一沉淀于 `apps/android/web/`，同时供给桌面端 `18765` 内置 Mobile Web 与 Android APK 共用；
+   - **双轨构建**：① 若取得完整 Capacitor/Android 源码工程，置于 `apps/android/` 后沿用原调试签名证书执行 `capacitor sync android` + Gradle 构建（支持直接覆盖安装保留原配对与 MiPush 设置）；② 若仅基于现有 APK 成品改版样式，则替换 `assets/public/` 后经 `zipalign` + `apksigner` 重新签名输出新版本号 APK 至 `releases/`（保留原 `v2.5` 备份包，首次更换签名须提示用户卸载旧版后安装）。
 
 ---
 
@@ -526,7 +541,8 @@ exam-assistant/
 │   │   ├── desktop-bridge.js          # [新增] 对接 18766 配置同步、SSE 与代理识题
 │   │   ├── background.js / content.js / bookmark-output.js / popup.*
 │   │   └── question-bank/
-│   └── android/                       # [移动端] Android 源码与协议接入预留位
+│   └── android/                       # [移动端] Android 工程预留位与统一前端资源
+│       ├── web/                       # [规划] 提取自 v2.5 assets/public/，供 APK 与 18765 Mobile Web 共用
 │       └── README.md                  # 当前复用 releases/exam-assistant-v2.5-android-debug.apk
 ├── packages/
 │   ├── shared-core/                   # 跨端共享纯 TS 核心算法 + Golden Tests
@@ -539,7 +555,7 @@ exam-assistant/
 ├── scripts/                           # [新增] 跨端自动化构建与编排脚本
 │   ├── sync-bundle-assets.mjs         # 将 apps/extension/ 与 APK 同步进 desktop src-tauri/resources/
 │   ├── pack-extension.mjs             # 打包浏览器扩展发布 ZIP 至 releases/
-│   └── migrate-monorepo.sh            # 现状目录 → 标准 Monorepo 平滑迁移脚本（迁移前需建 Git 基线）
+│   └── repack-android-apk.mjs         # [规划] 将 apps/android/web/ 重打包并签名生成新版 APK（可选）
 ├── fixtures/                          # [新增] 开发与测试示例数据
 │   └── question-banks/                # 收纳根目录示例题库 .xlsx
 ├── releases/                          # 对外发布成品（APK / 扩展 ZIP / 桌面 DMG·NSIS）
@@ -597,7 +613,7 @@ exam-assistant/
 | **M3** | **模型中心、流式容灾与 Token 遥测采集** | 供应商/自定义模型 CRUD、`/models` 自动拉取与视觉标识、主备容灾与参数降级、SSE 流式调用 + `usage`/TTFT/tok/s 精准入库、考前一键体检 | 1. 自由添加自定义供应商并跑通固定 `OK` 识图测速；<br/>2. 模拟主线超时/429 自动无感切备线，且 `api_request_logs` 准确记下两条日志；<br/>3. 主流厂商流式调用正确拆分未缓存输入/缓存命中/输出与成本。 |
 | **M4** | **桌面识题闭环、防录屏浮窗与记录中心** | 跨屏框选遮罩、固定监控区、macOS Vision / WinRT 原生 OCR、三级识题流水线、双端非激活防录屏 HUD、一键老板键、识题记录与复盘导出 | 1. macOS（QuickTime/OBS/会议共享）与 Windows（OBS/会议共享）实测防录屏浮窗不可见，点击浮窗内全部按钮不抢占前台窗口焦点；<br/>2. 题库命中端到端 ≤ 350ms 且消耗 0 Token；未命中自动转 VLM 并支持部分命中合并；<br/>3. 识题记录完整留存原图、题目、答案、解析并可 FTS5 检索与导出 MD/JSON/CSV。 |
 | **M5** | **CC Switch × 热力图 Token 用量面板** | 4 联 KPI 卡片、缓存占比条、按天柱状图、Token 活动热力图与高峰时间轴、集中度洞察、供应商/模型汇总、虚拟滚动请求日志表与单价回算 | 1. 造 5 万条模拟日志压测，面板首屏渲染 ≤ 300ms、日志表滚动 60fps；<br/>2. 点击柱状图/热力图日期可联动筛选下方日志，点击日志行可直达对应识题记录；<br/>3. 浅/深双主题下视觉密度、对齐与可读性达到设计文档标准。 |
-| **M6** | **多端零终端协同（插件一键安装同步 & 安卓扫码直连）** | `18766` 插件桥接与配置同步 SSE、双同步模式（`desktop_proxy`/`full_offline`）、浏览器探测与双轨安装引导、`desktop-bridge.js`、内置免终端 `18765` 接收服务（矢量二维码/APK 下载/物理网卡过滤/Cloudflared/MiPush 钥匙串） | 1. 点击「安装插件」自动拉起默认 Chromium 浏览器（非 Chromium 降级选择已装浏览器），安装后自动握手变绿；<br/>2. 桌面端切换主备模型后，插件 1s 内自动同步且代理模式不泄露 API Key、消耗统一计入桌面 Token 面板；<br/>3. 零 Python 零终端直接用既有 v2.5 安卓 APK 扫码配对并收到推送。 |
+| **M6** | **多端零终端协同（插件一键安装同步 & 安卓扫码直连 & APK 改版）** | `18766` 插件桥接与配置同步 SSE、双同步模式（`desktop_proxy`/`full_offline`）、浏览器探测与双轨安装引导、`desktop-bridge.js`、内置免终端 `18765` 接收服务（矢量二维码/APK 下载/物理网卡过滤/Cloudflared/MiPush 钥匙串）、`apps/android/web/` 与 APK Apple Liquid Glass × Codex 样式改版 | 1. 点击「安装插件」自动拉起默认 Chromium 浏览器（非 Chromium 降级选择已装浏览器），安装后自动握手变绿；<br/>2. 桌面端切换主备模型后，插件 1s 内自动同步且代理模式不泄露 API Key、消耗统一计入桌面 Token 面板；<br/>3. 零 Python 零终端直接用安卓 APK 扫码配对并收到推送，且 `390×844` 深浅双主题下样式与原生插件/通知全部回归通过。 |
 | **M7** | **演练沙盒、Monorepo 收口与双端打包签名** | 自动监测（dHash）、内置模拟考场演练窗、首次引导与权限跳转、旧扩展 JSON / QuizLens `qbank.db` 导入、可选 PP-OCRv6 插件、按第 7.2 节收口标准 Monorepo 结构、双端打包签名 | 1. 在模拟考场演练窗中实测自动监测与框选识题全通；<br/>2. 成功导入旧版扩展配置和 QuizLens `qbank.db`；<br/>3. 完成标准 Monorepo 结构归位，输出 macOS Universal `.dmg`（签名+公证就绪）与 Windows `.exe`/`.msi`（NSIS/WiX），基础包体 ≤ 30 MB。 |
 
 ---
@@ -615,4 +631,4 @@ exam-assistant/
   2. **不抢焦点专项**：浏览器打开含 `window.onblur` / `visibilitychange` 监控的测试页，点击浮窗复制、展开解析、切换透明度与翻看历史，验证目标网页触发 `0` 次失焦事件。
   3. **多屏 DPI 专项**：主屏 200% + 副屏 100% 跨屏框选与拔插外接屏窗口坐标归位。
   4. **高数据量专项**：导入 2 万道题库 + 5 万条请求日志，验证启动、搜索、匹配、图表与滚动性能。
-  5. **三端协同专项**：在默认 Chrome/Edge 与默认 Safari 降级场景分别实测「一键安装插件」流程；桌面端切换主/备模型与考纲后验证插件 ≤ 1s 自动同步且 `desktop_proxy` 模式下浏览器存储零明文 API Key；免开终端直接用 `exam-assistant-v2.5-android-debug.apk` 扫码配对并验证实时推送与口令重置踢出；用普通网页脚本请求 `127.0.0.1:18766/bridge/config` 验证被 `Origin`/令牌校验严格拒绝。
+  5. **三端协同专项**：在默认 Chrome/Edge 与默认 Safari 降级场景分别实测「一键安装插件」流程；桌面端切换主/备模型与考纲后验证插件 ≤ 1s 自动同步且 `desktop_proxy` 模式下浏览器存储零明文 API Key；免开终端直接用安卓 APK 扫码配对并验证实时推送与口令重置踢出；在 `390×844` 视口（深/浅双主题）与实机验证改版后的 APK/Mobile Web 排版、长题干滚动、扫码、前台通知与 MiPush 零回归；用普通网页脚本请求 `127.0.0.1:18766/bridge/config` 验证被 `Origin`/令牌校验严格拒绝。

@@ -7,10 +7,12 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
 const extSrcDir = path.join(repoRoot, "apps", "extension");
+const androidWebSrcDir = path.join(repoRoot, "apps", "android", "web");
 const releasesDir = path.join(repoRoot, "releases");
 const resourcesDir = path.join(repoRoot, "apps", "desktop", "src-tauri", "resources");
 const extDstDir = path.join(resourcesDir, "chrome-extension");
 const androidDstDir = path.join(resourcesDir, "android");
+const androidWebDstDir = path.join(resourcesDir, "android-web");
 
 const IGNORED_NAMES = new Set([".DS_Store", "Thumbs.db"]);
 
@@ -57,6 +59,16 @@ const extStats = copyDirStats(extSrcDir, extDstDir);
 console.log(
   `[sync:assets] 已同步浏览器扩展: ${extStats.files} 个文件 (${formatSize(extStats.bytes)}) -> ${path.relative(repoRoot, extDstDir)}`
 );
+
+if (fs.existsSync(androidWebSrcDir)) {
+  fs.rmSync(androidWebDstDir, { recursive: true, force: true });
+  const webStats = copyDirStats(androidWebSrcDir, androidWebDstDir);
+  console.log(
+    `[sync:assets] 已同步移动端 Web 单一源: ${webStats.files} 个文件 (${formatSize(webStats.bytes)}) -> ${path.relative(repoRoot, androidWebDstDir)}`
+  );
+} else {
+  console.warn("[sync:assets] 未找到 apps/android/web 目录，已跳过移动端 Web 同步。");
+}
 
 let apkCopied = false;
 if (fs.existsSync(releasesDir)) {

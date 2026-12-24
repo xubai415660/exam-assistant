@@ -4,9 +4,10 @@ use crate::banks::{
     BankService, BankSummary, ImportPreviewResponse, QuestionPageResult, QuestionQueryFilter,
     QuizLensImportSummary, UpsertQuestionPayload,
 };
+use crate::bridge::BridgeService;
 use crate::db::Database;
 use crate::matcher::{MatchOptions, MatchResult, PageQuestion};
-use tauri::State;
+use tauri::{AppHandle, State};
 
 #[tauri::command]
 pub fn bank_list(db: State<'_, Database>) -> Result<Vec<BankSummary>, String> {
@@ -24,13 +25,17 @@ pub fn bank_preview_import(
 
 #[tauri::command]
 pub fn bank_commit_import(
+    app: AppHandle,
     db: State<'_, Database>,
     svc: State<'_, BankService>,
+    bridge: State<'_, BridgeService>,
     draft_id: String,
     custom_name: Option<String>,
     description: Option<String>,
 ) -> Result<BankSummary, String> {
-    svc.commit_import(&db, &draft_id, custom_name, description)
+    let res = svc.commit_import(&db, &draft_id, custom_name, description)?;
+    bridge.notify_bank_updated(&db, Some(&app));
+    Ok(res)
 }
 
 #[tauri::command]
@@ -40,11 +45,15 @@ pub fn bank_discard_draft(svc: State<'_, BankService>, draft_id: String) {
 
 #[tauri::command]
 pub fn bank_import_quizlens_db(
+    app: AppHandle,
     db: State<'_, Database>,
     svc: State<'_, BankService>,
+    bridge: State<'_, BridgeService>,
     db_path: String,
 ) -> Result<QuizLensImportSummary, String> {
-    svc.import_quizlens_db(&db, &db_path)
+    let res = svc.import_quizlens_db(&db, &db_path)?;
+    bridge.notify_bank_updated(&db, Some(&app));
+    Ok(res)
 }
 
 #[tauri::command]
@@ -58,12 +67,16 @@ pub fn bank_create_empty(
 
 #[tauri::command]
 pub fn bank_toggle_enabled(
+    app: AppHandle,
     db: State<'_, Database>,
     svc: State<'_, BankService>,
+    bridge: State<'_, BridgeService>,
     id: String,
     enabled: bool,
 ) -> Result<(), String> {
-    toggle_bank_enabled(&db, &svc, &id, enabled)
+    toggle_bank_enabled(&db, &svc, &id, enabled)?;
+    bridge.notify_bank_updated(&db, Some(&app));
+    Ok(())
 }
 
 #[tauri::command]
@@ -80,11 +93,15 @@ pub fn bank_update_meta(
 
 #[tauri::command]
 pub fn bank_delete(
+    app: AppHandle,
     db: State<'_, Database>,
     svc: State<'_, BankService>,
+    bridge: State<'_, BridgeService>,
     id: String,
 ) -> Result<(), String> {
-    delete_bank(&db, &svc, &id)
+    delete_bank(&db, &svc, &id)?;
+    bridge.notify_bank_updated(&db, Some(&app));
+    Ok(())
 }
 
 #[tauri::command]
@@ -97,20 +114,28 @@ pub fn bank_query_questions(
 
 #[tauri::command]
 pub fn bank_upsert_question(
+    app: AppHandle,
     db: State<'_, Database>,
     svc: State<'_, BankService>,
+    bridge: State<'_, BridgeService>,
     payload: UpsertQuestionPayload,
 ) -> Result<i64, String> {
-    upsert_question(&db, &svc, &payload)
+    let qid = upsert_question(&db, &svc, &payload)?;
+    bridge.notify_bank_updated(&db, Some(&app));
+    Ok(qid)
 }
 
 #[tauri::command]
 pub fn bank_delete_question(
+    app: AppHandle,
     db: State<'_, Database>,
     svc: State<'_, BankService>,
+    bridge: State<'_, BridgeService>,
     question_id: i64,
 ) -> Result<(), String> {
-    delete_question(&db, &svc, question_id)
+    delete_question(&db, &svc, question_id)?;
+    bridge.notify_bank_updated(&db, Some(&app));
+    Ok(())
 }
 
 #[tauri::command]

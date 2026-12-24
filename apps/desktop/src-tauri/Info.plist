@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>知微 · Lucid 需要屏幕录制权限以截取您框选或锁定的考题区域进行本地 OCR 与视觉识题。</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>知微 · Lucid 需要系统事件权限以快捷打开系统权限设置页及唤起默认浏览器安装扩展。</string>
+  <key>NSRequiresAquaSystemAppearance</key>
+  <false/>
+</dict>
+</plist>

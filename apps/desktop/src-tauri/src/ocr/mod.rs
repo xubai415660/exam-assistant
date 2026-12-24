@@ -33,6 +33,14 @@ pub struct ScreenPermissionStatus {
     pub detail: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessibilityPermissionStatus {
+    pub granted: bool,
+    pub platform: String,
+    pub detail: String,
+}
+
 #[cfg(target_os = "macos")]
 mod macos {
     use super::*;
@@ -42,6 +50,8 @@ mod macos {
     extern "C" {
         fn lucid_mac_screen_capture_preflight() -> c_int;
         fn lucid_mac_open_screen_capture_settings() -> c_int;
+        fn lucid_mac_accessibility_trusted() -> c_int;
+        fn lucid_mac_open_accessibility_settings() -> c_int;
         fn lucid_mac_ocr_image_bytes(
             bytes: *const u8,
             len: usize,
@@ -71,6 +81,23 @@ mod macos {
 
     pub fn open_screen_capture_settings() -> bool {
         unsafe { lucid_mac_open_screen_capture_settings() == 1 }
+    }
+
+    pub fn accessibility_permission() -> AccessibilityPermissionStatus {
+        let granted = unsafe { lucid_mac_accessibility_trusted() } == 1;
+        AccessibilityPermissionStatus {
+            granted,
+            platform: "macos".into(),
+            detail: if granted {
+                "已获得 macOS 辅助功能授权，全局热键与双击修饰键就绪".into()
+            } else {
+                "尚未授予辅助功能权限（全局快捷键仍可用，双击修饰键/部分系统热键建议授权）".into()
+            },
+        }
+    }
+
+    pub fn open_accessibility_settings() -> bool {
+        unsafe { lucid_mac_open_accessibility_settings() == 1 }
     }
 
     pub fn recognize_bytes(bytes: &[u8]) -> Result<Vec<OcrLine>, String> {
@@ -137,6 +164,40 @@ pub fn open_screen_permission_settings() -> bool {
     #[cfg(target_os = "macos")]
     {
         macos::open_screen_capture_settings()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+pub fn check_accessibility_permission() -> AccessibilityPermissionStatus {
+    #[cfg(target_os = "macos")]
+    {
+        macos::accessibility_permission()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        AccessibilityPermissionStatus {
+            granted: true,
+            platform: "windows".into(),
+            detail: "Windows 默认支持全局热键，无需额外辅助功能授权".into(),
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        AccessibilityPermissionStatus {
+            granted: true,
+            platform: std::env::consts::OS.into(),
+            detail: "当前平台无需辅助功能授权".into(),
+        }
+    }
+}
+
+pub fn open_accessibility_permission_settings() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos::open_accessibility_settings()
     }
     #[cfg(not(target_os = "macos"))]
     {

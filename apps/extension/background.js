@@ -1,4 +1,4 @@
-importScripts("output-settings.js", "model-providers.js", "shortcuts.js", "bookmark-output.js", "question-bank-matcher.js");
+importScripts("output-settings.js", "model-providers.js", "shortcuts.js", "bookmark-output.js", "question-bank-matcher.js", "desktop-bridge.js");
 
 const { chatUrl, modelsUrls, routeFor, routeError, requestBody, modelEntries, visionOrder } = examModelProviders;
 
@@ -995,11 +995,13 @@ chrome.tabs.onUpdated?.addListener((tabId, changeInfo) => {
 
 chrome.runtime.onStartup?.addListener(() => {
   void syncToolbarIconAppearance();
+  lucidDesktopBridge.init();
 });
 
 // 扩展安装或重载后自动向已打开的普通网页注入内容脚本，避免必须手动刷新页面才能响应快捷键。
 chrome.runtime.onInstalled.addListener(() => {
   void syncToolbarIconAppearance();
+  lucidDesktopBridge.init();
   void chrome.tabs.query({ url: ["http://*/*", "https://*/*"] }).then((tabs) => {
     for (const tab of tabs) {
       if (!Number.isInteger(tab.id) || tab.discarded || removedTabIds.has(tab.id) || isInternalUrl(tab.url)) continue;
@@ -1017,6 +1019,7 @@ void ensureBadgeStatesHydrated().then(async () => {
     await syncToolbarIconAppearance();
   }
 }).catch(() => {});
+lucidDesktopBridge.init();
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
@@ -1397,6 +1400,27 @@ async function runSingleModelTest(route, imgDetail, catalog) {
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg.action === "GET_DESKTOP_BRIDGE_STATUS") {
+    lucidDesktopBridge.getState()
+      .then((bridgeState) => sendResponse({ ok: true, state: bridgeState }))
+      .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
+    return true;
+  }
+
+  if (msg.action === "DESKTOP_BRIDGE_RECONNECT") {
+    lucidDesktopBridge.probeAndConnect({ silent: false })
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
+    return true;
+  }
+
+  if (msg.action === "DESKTOP_BRIDGE_PAIR_WITH_NONCE") {
+    lucidDesktopBridge.probeAndConnect({ manualNonce: msg.pairNonce || "", silent: false })
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
+    return true;
+  }
+
   if (msg.action === "FETCH_MODELS") {
     (async () => {
       const candidates = modelsUrls(msg.endpoint);
@@ -1450,6 +1474,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       try {
         const settings = await getFullSettings();
         const cfg = msg.config ? normalizeApiConfig(msg.config) : settings.apiConfig;
+        if (!msg.target || msg.target === "primary") {
+          if (lucidDesktopBridge.isProxyActive() && !cfg.apiKey) {
+            const proxyRes = await lucidDesktopBridge.testDesktopProxyHealth();
+            sendResponse(proxyRes);
+            return;
+          }
+        }
         const isBackup = msg.target === "backup";
         const route = routeFor(cfg, isBackup);
         const catalog = catalogForRoute(route, settings);
@@ -1982,8 +2013,85 @@ chrome.runtime.onConnect.addListener((port) => {
         }
       }
 
+      // === 知微桌面端安全代理模式（默认 desktop_proxy，零明文 Key 落浏览器）===
+      if (lucidDesktopBridge.isProxyActive()) {
+        deliveryStarted = true;
+        delivery.sync(settings);
+        const statusText = msg.triggerLabel
+          ? `${msg.triggerLabel} 桌面代理识题中...`
+          : "桌面代理识题中...";
+        const captured = await captureAndProcessImage(tab, msg.cropInfo, isCurrent, () => {
+          safePost({ type: "CAPTURED" });
+          safePost({ type: "STATUS", text: statusText });
+        });
+        if (!isCurrent()) return;
+        const singleExtracted =
+          Array.isArray(msg.extractedQuestions) && msg.extractedQuestions.length === 1
+            ? msg.extractedQuestions[0]
+            : null;
+        const solveReqId = crypto.randomUUID();
+        // 严格对齐 packages/protocol/src/index.ts BridgeSolveRequest
+        const proxyResp = await lucidDesktopBridge.proxySolve({
+          requestId: solveReqId,
+          imageDataUrl: captured.dataUrl,
+          questionText: singleExtracted?.stem ? String(singleExtracted.stem) : undefined,
+          options: Array.isArray(singleExtracted?.options)
+            ? singleExtracted.options
+                .map((opt) => (typeof opt === "string" ? opt : String(opt?.text || "")))
+                .filter(Boolean)
+            : undefined,
+          layout: effectiveLayout === "multi" ? "multi" : "single",
+          forceModel: Boolean(msg.preferBackup)
+        });
+        if (!isCurrent()) return;
+        if (isAutoTask && !(await isAutoRecognizeEnabled())) {
+          abortedByAutoOff = true;
+          delivery?.cancel();
+          return;
+        }
+        const summary = {
+          answer: proxyResp.answer || "",
+          qtype: proxyResp.qtype || "",
+          reason: proxyResp.reason || ""
+        };
+        const model = proxyResp.displayModel || proxyResp.model || "知微桌面端";
+        const usedBackup = Boolean(proxyResp.usedBackup);
+        const badgeExtra =
+          proxyResp.source === "bank" ? "桌面题库" : usedBackup ? "备线" : "桌面代理";
+        const timestamp = Date.now();
+        resultCommitted = true;
+        safePost({ type: "DONE", mode, usedModel: model, usedBackup, badgeExtra, summary });
+        refreshAnswerBookmark(undefined, tab.id, summary.answer);
+        const latestSettings = await getFullSettings().catch(() => settings);
+        await Promise.allSettled([
+          showLatestResult(summary, timestamp, model),
+          finishDelivery({
+            ...summary,
+            requestId: solveReqId,
+            status: "done",
+            model,
+            usedBackup,
+            extensionStatus: buildExtensionStatusPayload(latestSettings),
+            timestamp
+          }),
+          saveResult(summary, {
+            timestamp,
+            label: (msg.triggerLabel || "").slice(0, 160),
+            model: model.slice(0, 160),
+            usedBackup,
+            layout: effectiveLayout
+          })
+        ]);
+        return;
+      }
+
       const errors = routes.map(route => routeError(route, catalogForRoute(route, settings)));
-      if (errors.every(Boolean)) throw new Error(errors.join(" "));
+      if (errors.every(Boolean)) {
+        if (lucidDesktopBridge.isProxyModeConfigured()) {
+          throw new Error("知微桌面端未运行（当前为桌面代理模式，请启动桌面端或在桌面端切换为完整离线模式）。");
+        }
+        throw new Error(errors.join(" "));
+      }
       deliveryStarted = true;
       delivery.sync(settings);
       const modelLayout = mixedBankReport ? "multi" : effectiveLayout;
@@ -2089,6 +2197,15 @@ chrome.runtime.onConnect.addListener((port) => {
         }),
         saveResult(summary, {
           timestamp, label: (msg.triggerLabel || "").slice(0, 160), model: model.slice(0, 160), usedBackup, layout: effectiveLayout
+        }),
+        lucidDesktopBridge.reportResult({
+          requestId: crypto.randomUUID(),
+          status: "done",
+          answer: summary.answer || "",
+          reason: summary.reason || "",
+          questionText: summary.question || "",
+          displayModel: model.slice(0, 160),
+          timestamp
         })
       ]);
     } catch (err) {

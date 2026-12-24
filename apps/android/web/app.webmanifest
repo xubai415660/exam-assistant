@@ -1,0 +1,15 @@
+{
+  "id": "./",
+  "name": "知微 · Lucid 考题实时接收",
+  "short_name": "知微接收",
+  "lang": "zh-CN",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0E1015",
+  "theme_color": "#0E1015",
+  "icons": [
+    { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

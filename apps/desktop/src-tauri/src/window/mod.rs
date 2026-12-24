@@ -1,9 +1,12 @@
+use crate::capture::list_monitors;
+use crate::ocr::check_screen_permission;
+use crate::solve::pipeline::{trigger_solve_async, SolveService};
 use serde::Serialize;
 use std::sync::Mutex;
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager,
+    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -50,8 +53,10 @@ pub struct WindowController {
 
 impl WindowController {
     pub fn new(initial_theme: String) -> Self {
-        let mut s = WindowRuntimeState::default();
-        s.theme_mode = initial_theme;
+        let s = WindowRuntimeState {
+            theme_mode: initial_theme,
+            ..Default::default()
+        };
         Self {
             state: Mutex::new(s),
         }
@@ -343,6 +348,13 @@ pub fn toggle_boss_key(app: &AppHandle, ctrl: &WindowController) -> HudStateSnap
     let hud_win = app.get_webview_window("hud");
 
     if should_hide {
+        close_crop_overlays(app);
+        if let Some(solve_svc) = app.try_state::<SolveService>() {
+            solve_svc.pause_watch_for_boss(app);
+        }
+        if let Some(mock_win) = app.get_webview_window("mock-exam") {
+            let _ = mock_win.hide();
+        }
         let main_vis = main_win.as_ref().and_then(|w| w.is_visible().ok()).unwrap_or(false);
         let hud_vis = ctrl.state.lock().unwrap().hud_visible;
 
@@ -398,7 +410,98 @@ pub fn show_main_window(app: &AppHandle, ctrl: &WindowController) {
     ctrl.state.lock().unwrap().boss_hidden = false;
 }
 
+/// 打开或聚焦内置离线「模拟考场演练窗」（普通窗口，刻意不排除录屏，用于安全测试框选、自动监测与防录屏浮窗）
+pub fn open_mock_exam_window(app: &AppHandle) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window("mock-exam") {
+        let _ = existing.show();
+        let _ = existing.unminimize();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+    WebviewWindowBuilder::new(app, "mock-exam", WebviewUrl::App("mock-exam.html".into()))
+        .title("知微 · 模拟考场演练沙盒（可安全测试框选与自动监测）")
+        .inner_size(920.0, 700.0)
+        .min_inner_size(720.0, 560.0)
+        .center()
+        .resizable(true)
+        .build()
+        .map_err(|e| format!("打开模拟考场演练窗失败: {e}"))?;
+    Ok(())
+}
+
+pub fn close_crop_overlays(app: &AppHandle) {
+    let labels: Vec<String> = app
+        .webview_windows()
+        .keys()
+        .filter(|k| k.starts_with("crop-overlay-"))
+        .cloned()
+        .collect();
+    for label in labels {
+        if let Some(w) = app.get_webview_window(&label) {
+            let _ = w.destroy();
+        }
+    }
+}
+
+pub fn open_crop_overlays(
+    app: &AppHandle,
+    purpose: &str,
+    force_model: bool,
+) -> Result<usize, String> {
+    let perm = check_screen_permission();
+    if !perm.granted {
+        return Err("尚未授予屏幕录制权限，请先在系统设置中勾选「知微 · Lucid」并重启应用。".into());
+    }
+    close_crop_overlays(app);
+
+    let monitors = list_monitors(app)?;
+    if monitors.is_empty() {
+        return Err("未检测到可用显示器".into());
+    }
+
+    let mut opened = 0usize;
+    for (idx, mon) in monitors.iter().enumerate() {
+        let label = format!("crop-overlay-{idx}");
+        let encoded_name = url::form_urlencoded::byte_serialize(mon.name.as_bytes()).collect::<String>();
+        let encoded_id = url::form_urlencoded::byte_serialize(mon.id.as_bytes()).collect::<String>();
+        let query = format!(
+            "crop.html?monitorId={encoded_id}&monitorName={encoded_name}&scale={}&lx={}&ly={}&px={}&py={}&purpose={}&forceModel={}",
+            mon.scale_factor,
+            mon.logical_rect.x,
+            mon.logical_rect.y,
+            mon.physical_rect.x,
+            mon.physical_rect.y,
+            purpose,
+            if force_model { "1" } else { "0" }
+        );
+        let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(query.into()))
+            .title("知微 · 框选识题")
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .shadow(false)
+            .resizable(false)
+            .position(mon.logical_rect.x, mon.logical_rect.y)
+            .inner_size(mon.logical_rect.width, mon.logical_rect.height)
+            .focused(mon.is_primary);
+
+        if builder.build().is_ok() {
+            opened += 1;
+        }
+    }
+    if opened == 0 {
+        return Err("无法打开跨屏框选遮罩窗口".into());
+    }
+    Ok(opened)
+}
+
 pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
+    let quick_solve = MenuItem::with_id(app, "tray_quick_solve", "立即识题（监控区/当前屏）", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let crop_solve = MenuItem::with_id(app, "tray_crop_solve", "框选识题", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let sep0 = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
     let open_main = MenuItem::with_id(app, "tray_open_main", "打开主控台", true, None::<&str>)
         .map_err(|e| e.to_string())?;
     let toggle_hud_item = MenuItem::with_id(app, "tray_toggle_hud", "显示 / 隐藏防录屏浮窗", true, None::<&str>)
@@ -407,13 +510,43 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let boss_item = MenuItem::with_id(app, "tray_boss", "一键老板键（隐身/恢复）", true, None::<&str>)
         .map_err(|e| e.to_string())?;
+    let sep1 = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
+    let show_android_qr = MenuItem::with_id(
+        app,
+        "tray_show_android_qr",
+        "显示安卓配对二维码",
+        true,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    let open_connect = MenuItem::with_id(
+        app,
+        "tray_open_connect",
+        "多端协同（插件与手机）",
+        true,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
     let sep = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
     let quit_item = MenuItem::with_id(app, "tray_quit", "退出 知微 · Lucid", true, None::<&str>)
         .map_err(|e| e.to_string())?;
 
     let menu = Menu::with_items(
         app,
-        &[&open_main, &toggle_hud_item, &toggle_protect, &boss_item, &sep, &quit_item],
+        &[
+            &quick_solve,
+            &crop_solve,
+            &sep0,
+            &open_main,
+            &toggle_hud_item,
+            &toggle_protect,
+            &boss_item,
+            &sep1,
+            &show_android_qr,
+            &open_connect,
+            &sep,
+            &quit_item,
+        ],
     )
     .map_err(|e| e.to_string())?;
 
@@ -430,6 +563,12 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
         .on_menu_event(|app, event| {
             let ctrl = app.state::<WindowController>();
             match event.id.as_ref() {
+                "tray_quick_solve" => {
+                    let _ = trigger_solve_async(app, "quick", None, false, None);
+                }
+                "tray_crop_solve" => {
+                    let _ = open_crop_overlays(app, "solve", false);
+                }
                 "tray_open_main" => show_main_window(app, &ctrl),
                 "tray_toggle_hud" => {
                     let _ = toggle_hud(app, &ctrl);
@@ -441,7 +580,23 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
                 "tray_boss" => {
                     let _ = toggle_boss_key(app, &ctrl);
                 }
-                "tray_quit" => app.exit(0),
+                "tray_show_android_qr" => {
+                    show_main_window(app, &ctrl);
+                    let _ = app.emit("lucid:open-android-qr", ());
+                }
+                "tray_open_connect" => {
+                    show_main_window(app, &ctrl);
+                    let _ = app.emit("lucid:navigate", "connect");
+                }
+                "tray_quit" => {
+                    if let Some(receiver) =
+                        app.try_state::<std::sync::Arc<crate::receiver::ReceiverService>>()
+                    {
+                        receiver.tunnel.stop_sync();
+                        receiver.stop_server_and_disconnect();
+                    }
+                    app.exit(0);
+                }
                 _ => {}
             }
         })
@@ -466,14 +621,47 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
 pub fn register_default_shortcuts(app: &AppHandle, ctrl: &WindowController) {
     use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
-    let boss_shortcut = Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::Digit3);
-    let hud_shortcut = Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::Digit6);
+    let prefix = if cfg!(target_os = "macos") {
+        "⌥⇧"
+    } else {
+        "Alt+Shift+"
+    };
+
+    let quick_sc = Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::Digit1);
+    let crop_sc = Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::Digit2);
+    let boss_sc = Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::Digit3);
+    let detail_sc = Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::Digit4);
+    let watch_sc = Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::Digit5);
+    let hud_sc = Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::Digit6);
+    let region_sc = Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::KeyR);
 
     let mut registered = Vec::new();
     let gs = app.global_shortcut();
 
     if gs
-        .on_shortcut(boss_shortcut, |app, _shortcut, event| {
+        .on_shortcut(quick_sc, |app, _s, event| {
+            if event.state() == ShortcutState::Pressed {
+                let _ = trigger_solve_async(app, "quick", None, false, None);
+            }
+        })
+        .is_ok()
+    {
+        registered.push(format!("{prefix}1 识题"));
+    }
+
+    if gs
+        .on_shortcut(crop_sc, |app, _s, event| {
+            if event.state() == ShortcutState::Pressed {
+                let _ = open_crop_overlays(app, "solve", false);
+            }
+        })
+        .is_ok()
+    {
+        registered.push(format!("{prefix}2 框选"));
+    }
+
+    if gs
+        .on_shortcut(boss_sc, |app, _s, event| {
             if event.state() == ShortcutState::Pressed {
                 let ctrl = app.state::<WindowController>();
                 let _ = toggle_boss_key(app, &ctrl);
@@ -481,15 +669,36 @@ pub fn register_default_shortcuts(app: &AppHandle, ctrl: &WindowController) {
         })
         .is_ok()
     {
-        registered.push(if cfg!(target_os = "macos") {
-            "Option+Shift+3 (老板键)".into()
-        } else {
-            "Alt+Shift+3 (老板键)".into()
-        });
+        registered.push(format!("{prefix}3 老板键"));
     }
 
     if gs
-        .on_shortcut(hud_shortcut, |app, _shortcut, event| {
+        .on_shortcut(detail_sc, |app, _s, event| {
+            if event.state() == ShortcutState::Pressed {
+                let _ = app.emit("lucid:hud-toggle-details", true);
+            }
+        })
+        .is_ok()
+    {
+        registered.push(format!("{prefix}4 解析"));
+    }
+
+    if gs
+        .on_shortcut(watch_sc, |app, _s, event| {
+            if event.state() == ShortcutState::Pressed {
+                if let Some(solve_svc) = app.try_state::<SolveService>() {
+                    let next = !solve_svc.get_watch_state().enabled;
+                    let _ = solve_svc.set_watch_enabled(app, next);
+                }
+            }
+        })
+        .is_ok()
+    {
+        registered.push(format!("{prefix}5 自动"));
+    }
+
+    if gs
+        .on_shortcut(hud_sc, |app, _s, event| {
             if event.state() == ShortcutState::Pressed {
                 let ctrl = app.state::<WindowController>();
                 let _ = toggle_hud(app, &ctrl);
@@ -497,11 +706,18 @@ pub fn register_default_shortcuts(app: &AppHandle, ctrl: &WindowController) {
         })
         .is_ok()
     {
-        registered.push(if cfg!(target_os = "macos") {
-            "Option+Shift+6 (显隐浮窗)".into()
-        } else {
-            "Alt+Shift+6 (显隐浮窗)".into()
-        });
+        registered.push(format!("{prefix}6 浮窗"));
+    }
+
+    if gs
+        .on_shortcut(region_sc, |app, _s, event| {
+            if event.state() == ShortcutState::Pressed {
+                let _ = open_crop_overlays(app, "watch_region", false);
+            }
+        })
+        .is_ok()
+    {
+        registered.push(format!("{prefix}R 监控区"));
     }
 
     ctrl.state.lock().unwrap().registered_shortcuts = registered;

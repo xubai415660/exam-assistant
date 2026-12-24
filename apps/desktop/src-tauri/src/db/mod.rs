@@ -243,6 +243,20 @@ CREATE TABLE IF NOT EXISTS app_settings (
     value_json  TEXT NOT NULL,
     updated_at  INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS paired_clients (
+    id                  TEXT PRIMARY KEY,
+    client_type         TEXT NOT NULL,
+    name                TEXT NOT NULL,
+    client_identifier   TEXT DEFAULT '',
+    token_hash          TEXT NOT NULL,
+    sync_mode           TEXT DEFAULT 'desktop_proxy',
+    last_config_version INTEGER NOT NULL DEFAULT 0,
+    last_seen_at        INTEGER,
+    created_at          INTEGER NOT NULL,
+    revoked_at          INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_paired_clients_type ON paired_clients(client_type, revoked_at);
 "#;
 
 impl Database {
@@ -294,6 +308,45 @@ impl Database {
             .map_err(|e| format!("初始化默认供应商失败: {e}"))?;
         }
 
+        type DefaultModelSeed<'a> = (
+            &'a str,
+            &'a str,
+            &'a str,
+            &'a str,
+            Option<i32>,
+            i32,
+            &'a str,
+            Option<f64>,
+            Option<f64>,
+            Option<f64>,
+            Option<f64>,
+        );
+
+        // 初始化内置默认模型与官方参考单价（INSERT OR IGNORE 保留用户自定义）
+        let default_models: &[DefaultModelSeed<'_>] = &[
+            ("preset-deepseek-flash", "deepseek", "deepseek-flash", "DeepSeek Flash", Some(1), 1, "CNY", Some(1.0), Some(4.0), Some(0.1), None),
+            ("preset-deepseek-chat", "deepseek", "deepseek-chat", "DeepSeek Chat", Some(0), 0, "CNY", Some(2.0), Some(8.0), Some(0.2), None),
+            ("preset-qwen3-vl-plus", "qwen", "qwen3-vl-plus", "Qwen3-VL-Plus", Some(1), 1, "CNY", Some(2.0), Some(6.0), Some(0.2), None),
+            ("preset-qwen3-vl-flash", "qwen", "qwen3-vl-flash", "Qwen3-VL-Flash", Some(1), 1, "CNY", Some(0.3), Some(1.2), Some(0.03), None),
+            ("preset-glm-5.3-flash", "zhipu", "glm-5.3-flash", "GLM-5.3-Flash", Some(1), 1, "CNY", Some(0.5), Some(2.0), Some(0.05), None),
+            ("preset-gemini-2.5-flash", "gemini", "gemini-2.5-flash", "Gemini 2.5 Flash", Some(1), 1, "USD", Some(0.3), Some(2.5), Some(0.03), None),
+            ("preset-gemini-2.5-pro", "gemini", "gemini-2.5-pro", "Gemini 2.5 Pro", Some(1), 1, "USD", Some(1.25), Some(10.0), Some(0.125), None),
+            ("preset-gpt-4o", "openai", "gpt-4o", "GPT-4o", Some(1), 0, "USD", Some(2.5), Some(10.0), Some(1.25), None),
+            ("preset-gpt-4o-mini", "openai", "gpt-4o-mini", "GPT-4o mini", Some(1), 0, "USD", Some(0.15), Some(0.6), Some(0.075), None),
+            ("preset-claude-sonnet-4-5", "anthropic", "claude-sonnet-4-5", "Claude Sonnet 4.5", Some(1), 1, "USD", Some(3.0), Some(15.0), Some(0.3), Some(3.75)),
+        ];
+        for (id, provider_id, model_id, display_name, supports_vision, supports_reasoning, currency, p_in, p_out, p_cr, p_cw) in default_models {
+            conn.execute(
+                "INSERT OR IGNORE INTO models (
+                    id, provider_id, model_id, display_name, supports_vision, supports_reasoning,
+                    price_currency, input_price_per_m, output_price_per_m, cache_read_price_per_m, cache_write_price_per_m,
+                    is_custom, enabled
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, 1)",
+                params![id, provider_id, model_id, display_name, supports_vision, supports_reasoning, currency, p_in, p_out, p_cr, p_cw],
+            )
+            .map_err(|e| format!("初始化默认模型失败: {e}"))?;
+        }
+
         let templates = [
             ("builtin-frontend", "前端考纲校准（默认）", 1, "严格区分 ES6(ES2015) 与后续版本；let/const 存在变量提升与暂时性死区 TDZ；flex: 1 等价于 1 1 0%。"),
             ("builtin-general", "通用全科模式", 1, "仔细识别单选、多选、判断、填空与简答题；多选题逐项核对不漏选不错选。"),
@@ -312,6 +365,43 @@ impl Database {
             params![now],
         )
         .map_err(|e| format!("初始化主题配置失败: {e}"))?;
+
+        conn.execute(
+            "INSERT OR IGNORE INTO app_settings (key, value_json, updated_at) VALUES ('config_version', '1', ?1)",
+            params![now],
+        )
+        .map_err(|e| format!("初始化配置版本失败: {e}"))?;
+
+        conn.execute(
+            "INSERT OR IGNORE INTO app_settings (key, value_json, updated_at) VALUES ('fx_rate_usd_cny', '7.2', ?1)",
+            params![now],
+        )
+        .map_err(|e| format!("初始化汇率配置失败: {e}"))?;
+
+        let default_route_json = r#"{"primary":{"providerId":"qwen","modelId":"qwen3-vl-plus","reasoningEffort":"","imageDetail":"auto"},"backupEnabled":false,"backup":{"providerId":"gemini","modelId":"gemini-2.5-flash","reasoningEffort":"","imageDetail":"auto"}}"#;
+        conn.execute(
+            "INSERT OR IGNORE INTO app_settings (key, value_json, updated_at) VALUES ('active_route', ?1, ?2)",
+            params![default_route_json, now],
+        )
+        .map_err(|e| format!("初始化默认路由失败: {e}"))?;
+
+        conn.execute(
+            "INSERT OR IGNORE INTO app_settings (key, value_json, updated_at) VALUES ('bridge_sync_mode', '\"desktop_proxy\"', ?1)",
+            params![now],
+        )
+        .map_err(|e| format!("初始化桥接模式失败: {e}"))?;
+
+        conn.execute(
+            "INSERT OR IGNORE INTO app_settings (key, value_json, updated_at) VALUES ('bridge_auto_sync', 'true', ?1)",
+            params![now],
+        )
+        .map_err(|e| format!("初始化桥接自动同步配置失败: {e}"))?;
+
+        conn.execute(
+            "INSERT OR IGNORE INTO app_settings (key, value_json, updated_at) VALUES ('bridge_forward_hud', 'true', ?1)",
+            params![now],
+        )
+        .map_err(|e| format!("初始化桥接浮窗同步配置失败: {e}"))?;
 
         Ok(())
     }
@@ -381,6 +471,52 @@ impl Database {
             params![key, value_json, now],
         )
         .map_err(|e| format!("保存配置失败: {e}"))?;
+        Ok(())
+    }
+
+    /// 使用 SQLite Online Backup API 导出 WAL 一致性快照文件
+    pub fn backup_to_file(&self, dst_path: &Path) -> Result<(), String> {
+        if let Some(parent) = dst_path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("创建备份目录失败: {e}"))?;
+        }
+        if dst_path.exists() {
+            let _ = std::fs::remove_file(dst_path);
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut dst_conn =
+            Connection::open(dst_path).map_err(|e| format!("创建快照数据库失败: {e}"))?;
+        let backup = rusqlite::backup::Backup::new(&conn, &mut dst_conn)
+            .map_err(|e| format!("初始化 SQLite Online Backup 失败: {e}"))?;
+        backup
+            .run_to_completion(100, std::time::Duration::from_millis(5), None)
+            .map_err(|e| format!("执行 SQLite 在线备份失败: {e}"))?;
+        Ok(())
+    }
+
+    /// 使用 SQLite Online Backup API 从已校验快照在线原子恢复当前数据库
+    pub fn restore_from_file(&self, src_path: &Path) -> Result<(), String> {
+        let src_conn =
+            Connection::open(src_path).map_err(|e| format!("打开备份数据库失败: {e}"))?;
+        let integrity: String = src_conn
+            .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+            .map_err(|e| format!("校验备份数据库完整性失败: {e}"))?;
+        if !integrity.eq_ignore_ascii_case("ok") {
+            return Err(format!("备份数据库完整性校验失败: {integrity}"));
+        }
+        let mut dst_conn = self.conn.lock().map_err(|e| e.to_string())?;
+        {
+            let backup = rusqlite::backup::Backup::new(&src_conn, &mut dst_conn)
+                .map_err(|e| format!("初始化恢复句柄失败: {e}"))?;
+            backup
+                .run_to_completion(100, std::time::Duration::from_millis(5), None)
+                .map_err(|e| format!("执行数据库恢复失败: {e}"))?;
+        }
+        dst_conn
+            .pragma_update(None, "journal_mode", "WAL")
+            .map_err(|e| format!("恢复后重新启用 WAL 失败: {e}"))?;
+        dst_conn
+            .pragma_update(None, "foreign_keys", "ON")
+            .map_err(|e| format!("恢复后重新启用外键约束失败: {e}"))?;
         Ok(())
     }
 
@@ -454,7 +590,7 @@ mod tests {
 
         let diag = db.diagnostics().expect("diagnostics should work");
         assert!(diag.journal_mode.eq_ignore_ascii_case("wal"));
-        assert_eq!(diag.table_count, 9, "应精确创建 9 张核心业务表");
+        assert_eq!(diag.table_count, 10, "应精确创建 10 张核心业务表");
         assert_eq!(diag.provider_count, 7, "应初始化 7 个默认供应商预设");
 
         let test_res = db.run_self_test().expect("self test should pass");
