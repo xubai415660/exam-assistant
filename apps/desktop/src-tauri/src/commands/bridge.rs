@@ -28,6 +28,7 @@ pub fn extension_sync_now(
     bridge: State<'_, BridgeService>,
 ) -> BridgeStatusSnapshot {
     bridge.notify_config_updated(&db, Some(&app));
+    bridge.notify_bank_updated(&db, Some(&app));
     bridge.status_snapshot(&db)
 }
 
@@ -39,6 +40,16 @@ pub fn extension_set_sync_mode(
     mode: String,
 ) -> Result<BridgeStatusSnapshot, String> {
     bridge.set_sync_mode(&db, &mode, Some(&app))
+}
+
+#[tauri::command]
+pub fn extension_set_solve_mode(
+    app: AppHandle,
+    db: State<'_, Database>,
+    bridge: State<'_, BridgeService>,
+    mode: String,
+) -> Result<BridgeStatusSnapshot, String> {
+    bridge.set_solve_mode(&db, &mode, Some(&app))
 }
 
 #[tauri::command]

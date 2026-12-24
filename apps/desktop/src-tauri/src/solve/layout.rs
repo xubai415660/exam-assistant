@@ -1,4 +1,4 @@
-use crate::matcher::{normalize_question_type, PageOption, PageQuestion};
+use crate::matcher::{normalize_question_type, MappedOptionDetail, PageOption, PageQuestion};
 use crate::ocr::OcrLine;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -42,6 +42,8 @@ pub struct BankHitRecord {
     pub bank_name: String,
     pub question_id: Option<i64>,
     pub reordered: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mapped_options: Vec<MappedOptionDetail>,
     pub qtype: String,
     pub answer_display: String,
     pub multi_token: String,
@@ -547,6 +549,7 @@ mod tests {
             bank_name: "前端核心题库".into(),
             question_id: Some(10),
             reordered: true,
+            mapped_options: vec![],
             qtype: "单选题".into(),
             answer_display: "A".into(),
             multi_token: "A".into(),

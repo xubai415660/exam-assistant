@@ -1,4 +1,4 @@
-// 知微 · Lucid 桌面端 127.0.0.1:18766 安全配置桥接模块（零新增 manifest 权限）
+// 知微 · Lucid 桌面端 127.0.0.1:18766 全量安全配置、题库与解析双向同步模块（零新增 manifest 权限）
 // 协议字段严格对齐 packages/protocol/src/index.ts
 
 (function initLucidDesktopBridge(globalScope) {
@@ -6,18 +6,33 @@
   const BRIDGE_BASE = `http://127.0.0.1:${BRIDGE_DEFAULT_PORT}`;
   const TOKEN_HEADER = "X-Lucid-Bridge-Token";
   const STORAGE_KEY = "desktopBridgeState";
+  const BANK_DB_NAME = "question-bank";
+  const BANK_STORE_NAME = "banks";
+  const HISTORY_LIMIT = 200;
 
   const DEFAULT_STATE = {
     status: "disconnected", // disconnected | pairing | connected | revoked
     bridgeToken: "",
     clientId: "",
     syncMode: "desktop_proxy", // desktop_proxy | full_offline
+    solveMode: "hybrid", // bank_only | hybrid | model_only
     configVersion: 0,
+    banksVersion: 0,
     desktopVersion: "",
     primarySummary: "",
     backupSummary: "",
     enabledBankCount: 0,
+    totalEnabledQuestions: 0,
+    syncedBankCount: 0,
+    syncedQuestionCount: 0,
+    receiverRunning: false,
+    receiverPort: 18765,
+    receiverAnswerUrl: "http://127.0.0.1:18765/answer",
+    receiverLanUrl: "",
+    receiverPublicUrl: "",
+    receiverOnlineClients: 0,
     lastSyncAt: 0,
+    lastBankSyncAt: 0,
     lastError: "",
     consumedPairNonce: ""
   };
@@ -38,6 +53,11 @@
     if (typeof navigator !== "undefined" && navigator.brave) return "Brave";
     if (/Chrome\//i.test(ua)) return "Google Chrome";
     return "Chromium";
+  }
+
+  function normalizeSolveMode(raw) {
+    if (raw === "bank_only" || raw === "model_only") return raw;
+    return "hybrid";
   }
 
   async function ensureHydrated() {
@@ -78,17 +98,29 @@
       hasToken: Boolean(state.bridgeToken),
       clientId: state.clientId,
       syncMode: state.syncMode,
+      solveMode: state.solveMode,
       configVersion: state.configVersion,
+      banksVersion: state.banksVersion,
       desktopVersion: state.desktopVersion,
       primarySummary: state.primarySummary,
       backupSummary: state.backupSummary,
       enabledBankCount: state.enabledBankCount,
+      totalEnabledQuestions: state.totalEnabledQuestions,
+      syncedBankCount: state.syncedBankCount,
+      syncedQuestionCount: state.syncedQuestionCount,
+      receiverRunning: Boolean(state.receiverRunning),
+      receiverPort: Number(state.receiverPort) || 18765,
+      receiverAnswerUrl: state.receiverAnswerUrl || "http://127.0.0.1:18765/answer",
+      receiverLanUrl: state.receiverLanUrl || "",
+      receiverPublicUrl: state.receiverPublicUrl || "",
+      receiverOnlineClients: Number(state.receiverOnlineClients) || 0,
       lastSyncAt: state.lastSyncAt,
+      lastBankSyncAt: state.lastBankSyncAt,
       lastError: state.lastError
     };
   }
 
-  async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 4000) {
+  async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 4500) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -133,17 +165,119 @@
     return route.providerName ? `${route.providerName} / ${route.model}` : route.model;
   }
 
-  // 按协议同步桌面端配置：desktop_proxy 严禁将任何明文 apiKey 落盘至浏览器
-  async function applyConfigSnapshot(snapshot) {
+  // ========== IndexedDB 题库同步写入（保留浏览器本地导入题库，仅更新桌面同步题库）==========
+
+  function openBankDatabase() {
+    return new Promise((resolve, reject) => {
+      if (typeof indexedDB === "undefined") {
+        reject(new Error("当前环境不支持 IndexedDB"));
+        return;
+      }
+      const req = indexedDB.open(BANK_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(BANK_STORE_NAME)) {
+          db.createObjectStore(BANK_STORE_NAME, { keyPath: "id" });
+        }
+      };
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => db.close();
+        resolve(db);
+      };
+      req.onerror = () => reject(req.error || new Error("打开题库数据库失败"));
+    });
+  }
+
+  function computeBankCounts(questions) {
+    const counts = { 单选题: 0, 多选题: 0, 判断题: 0 };
+    for (const q of Array.isArray(questions) ? questions : []) {
+      if (q?.type === "单选题") counts.单选题 += 1;
+      else if (q?.type === "多选题") counts.多选题 += 1;
+      else if (q?.type === "判断题") counts.判断题 += 1;
+    }
+    return counts;
+  }
+
+  async function replaceDesktopBanksInIndexedDB(desktopBanks) {
+    const db = await openBankDatabase();
+    try {
+      const existing = await new Promise((resolve, reject) => {
+        const tx = db.transaction(BANK_STORE_NAME, "readonly");
+        const req = tx.objectStore(BANK_STORE_NAME).getAll();
+        req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+        req.onerror = () => reject(req.error);
+      });
+
+      const syncedIds = new Set();
+      const now = Date.now();
+      const prepared = (Array.isArray(desktopBanks) ? desktopBanks : []).map((bank) => {
+        const id = `desktop:${bank.id}`;
+        syncedIds.add(id);
+        const questions = (Array.isArray(bank.questions) ? bank.questions : []).map((q, idx) => ({
+          id: q.id,
+          number: String(q.number || idx + 1),
+          type: String(q.type || "单选题"),
+          category: String(q.category || ""),
+          prompt: String(q.prompt || ""),
+          options: Array.isArray(q.options) ? q.options.map(o => String(o ?? "")) : [],
+          answer: String(q.answer || ""),
+          judgeValue: q.judgeValue ?? null,
+          explanation: String(q.explanation || "")
+        }));
+        return {
+          id,
+          desktopBankId: String(bank.id),
+          name: String(bank.name || "桌面题库"),
+          description: String(bank.description || ""),
+          source: "desktop",
+          enabled: bank.enabled !== false,
+          priority: typeof bank.priority === "number" ? bank.priority : 100,
+          counts: computeBankCounts(questions),
+          questions,
+          importedAt: Number(bank.updatedAt) || now,
+          syncedAt: now
+        };
+      });
+
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(BANK_STORE_NAME, "readwrite");
+        const store = tx.objectStore(BANK_STORE_NAME);
+        // 仅清理已从桌面端删除或停用的旧桌面同步库，完整保留用户本地导入的题库
+        for (const old of existing) {
+          if (old && old.source === "desktop" && !syncedIds.has(old.id)) {
+            store.delete(old.id);
+          }
+        }
+        for (const item of prepared) {
+          store.put(item);
+        }
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error || new Error("写入同步题库失败"));
+        tx.onerror = () => reject(tx.error || new Error("写入同步题库失败"));
+      });
+
+      const totalQuestions = prepared.reduce((acc, b) => acc + b.questions.length, 0);
+      await chrome.storage.local.set({ questionBankRevision: Date.now() }).catch(() => {});
+      return { bankCount: prepared.length, questionCount: totalQuestions };
+    } finally {
+      db.close();
+    }
+  }
+
+  // ========== 配置快照同步（严守 desktop_proxy 零明文 Key 红线）==========
+
+  async function applyConfigSnapshot(snapshot, { forceAlign = false } = {}) {
     if (!snapshot || typeof snapshot !== "object") return;
     const syncMode = snapshot.syncMode === "full_offline" ? "full_offline" : "desktop_proxy";
-    const stored = await chrome.storage.local.get(["apiConfig", "syllabusMode", "customPrompt"]).catch(() => ({}));
+    const stored = await chrome.storage.local
+      .get(["apiConfig", "syllabusMode", "customPrompt", "solveMode", "webhookUrl", "resultOutput", "outputChannel", "alsoPushWebhook"])
+      .catch(() => ({}));
     const currentApiCfg = stored?.apiConfig && typeof stored.apiConfig === "object" ? stored.apiConfig : {};
     const primary = snapshot.primary || {};
     const backup = snapshot.backup || null;
 
     const nextApiCfg = { ...currentApiCfg };
-    // 公共非敏感字段（展示用模型、思考档位、画质与备线开关）
     if (typeof primary.model === "string" && primary.model) {
       nextApiCfg.model = primary.model;
     }
@@ -162,7 +296,7 @@
     }
 
     if (syncMode === "full_offline") {
-      // 仅在用户显式二次确认启用完整离线模式时，同步完整兼容配置以支持桌面关闭后离线降级
+      // 仅用户二次确认启用完整离线模式时，同步完整兼容配置以支持桌面关闭后离线降级
       if (typeof primary.endpoint === "string" && primary.endpoint) {
         nextApiCfg.endpoint = primary.endpoint;
       }
@@ -188,20 +322,52 @@
       storagePatch.customPrompt = snapshot.customPrompt;
     }
 
+    // 同步 solveMode：首次初始化、一键全量同步、或配置版本递增时对齐；否则尊重插件本地最新选择
+    const incomingConfigVer = Number(snapshot.configVersion) || 0;
+    const desktopSolveMode = normalizeSolveMode(snapshot.solveMode);
+    if (forceAlign || !stored.solveMode || incomingConfigVer > state.configVersion) {
+      storagePatch.solveMode = desktopSolveMode;
+    }
+
+    // 同步内置手机 / APK 接收服务地址与推送状态
+    const receiver = snapshot.receiver && typeof snapshot.receiver === "object" ? snapshot.receiver : null;
+    if (receiver && typeof receiver.answerUrl === "string" && receiver.answerUrl.trim()) {
+      const currentWebhook = typeof stored.webhookUrl === "string" ? stored.webhookUrl.trim() : "";
+      const isDefaultOrLocal = !currentWebhook || /^http:\/\/127\.0\.0\.1:\d+\/answer$/i.test(currentWebhook);
+      if (forceAlign || isDefaultOrLocal) {
+        storagePatch.webhookUrl = receiver.answerUrl.trim();
+      }
+      if (forceAlign && receiver.running && typeof globalScope.examOutputSettings?.read === "function") {
+        const currentOutput = globalScope.examOutputSettings.read(stored);
+        if (receiver.pushRecommended && !currentOutput.pushToPhone) {
+          storagePatch.resultOutput = { ...currentOutput, pushToPhone: true };
+        }
+      }
+    }
+
     await chrome.storage.local.set(storagePatch);
     await persistState({
       status: "connected",
       syncMode,
-      configVersion: Number(snapshot.configVersion) || 0,
+      solveMode: storagePatch.solveMode || stored.solveMode || desktopSolveMode,
+      configVersion: incomingConfigVer,
+      banksVersion: Number(snapshot.banksVersion) || state.banksVersion,
       primarySummary: formatRouteSummary(primary),
       backupSummary: snapshot.backupEnabled && backup ? formatRouteSummary(backup) : "",
       enabledBankCount: Number(snapshot.enabledBankCount) || 0,
+      totalEnabledQuestions: Number(snapshot.totalEnabledQuestions) || 0,
+      receiverRunning: Boolean(receiver?.running),
+      receiverPort: Number(receiver?.port) || 18765,
+      receiverAnswerUrl: receiver?.answerUrl || "http://127.0.0.1:18765/answer",
+      receiverLanUrl: receiver?.lanUrl || "",
+      receiverPublicUrl: receiver?.publicUrl || "",
+      receiverOnlineClients: Number(receiver?.onlineClients) || 0,
       lastSyncAt: Date.now(),
       lastError: ""
     });
   }
 
-  async function pullConfig() {
+  async function pullConfig({ forceAlign = false } = {}) {
     await ensureHydrated();
     if (!state.bridgeToken) return { ok: false, status: 401, error: "尚未配对" };
     const res = await fetchJsonWithTimeout(
@@ -227,9 +393,256 @@
     if (!res.ok || !res.data) {
       return { ok: false, status: res.status, error: res.data?.error || `同步失败（HTTP ${res.status}）` };
     }
-    await applyConfigSnapshot(res.data);
+    await applyConfigSnapshot(res.data, { forceAlign });
     return { ok: true, snapshot: res.data };
   }
+
+  // ========== 题库全量 / 增量同步 ==========
+
+  async function syncBanks({ force = false } = {}) {
+    await ensureHydrated();
+    if (!state.bridgeToken) return { ok: false, error: "尚未与桌面端配对" };
+    const since = force ? 0 : Math.max(0, Number(state.banksVersion) || 0);
+    const url = since > 0
+      ? `${BRIDGE_BASE}/bridge/banks?sinceVersion=${encodeURIComponent(String(since))}`
+      : `${BRIDGE_BASE}/bridge/banks`;
+    const res = await fetchJsonWithTimeout(
+      url,
+      {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          [TOKEN_HEADER]: state.bridgeToken
+        }
+      },
+      15000
+    );
+    if (res.status === 401 || res.status === 403) {
+      stopSse();
+      await persistState({
+        status: "revoked",
+        bridgeToken: "",
+        lastError: res.data?.error || "桌面端授权已吊销"
+      });
+      return { ok: false, error: res.data?.error || "授权失效" };
+    }
+    if (!res.ok || !res.data?.ok) {
+      return { ok: false, error: res.data?.error || `同步题库失败（HTTP ${res.status}）` };
+    }
+
+    if (res.data.unchanged && !force) {
+      await persistState({
+        banksVersion: Number(res.data.banksVersion) || state.banksVersion,
+        enabledBankCount: Number(res.data.totalBanks) || state.enabledBankCount,
+        totalEnabledQuestions: Number(res.data.totalQuestions) || state.totalEnabledQuestions,
+        lastBankSyncAt: Date.now()
+      });
+      return {
+        ok: true,
+        unchanged: true,
+        bankCount: state.syncedBankCount || Number(res.data.totalBanks) || 0,
+        questionCount: state.syncedQuestionCount || Number(res.data.totalQuestions) || 0,
+        banksVersion: Number(res.data.banksVersion) || state.banksVersion
+      };
+    }
+
+    const written = await replaceDesktopBanksInIndexedDB(res.data.banks || []);
+    await persistState({
+      banksVersion: Number(res.data.banksVersion) || state.banksVersion,
+      enabledBankCount: written.bankCount,
+      totalEnabledQuestions: written.questionCount,
+      syncedBankCount: written.bankCount,
+      syncedQuestionCount: written.questionCount,
+      lastBankSyncAt: Date.now(),
+      lastError: ""
+    });
+    return {
+      ok: true,
+      unchanged: false,
+      bankCount: written.bankCount,
+      questionCount: written.questionCount,
+      banksVersion: Number(res.data.banksVersion) || state.banksVersion
+    };
+  }
+
+  async function pushLocalBankToDesktop(bank) {
+    await ensureHydrated();
+    if (!state.bridgeToken) return { ok: false, error: "尚未与桌面端配对" };
+    if (!bank || !Array.isArray(bank.questions) || !bank.questions.length) {
+      return { ok: false, error: "无可推送的有效题库" };
+    }
+    const res = await fetchJsonWithTimeout(
+      `${BRIDGE_BASE}/bridge/banks/push`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          [TOKEN_HEADER]: state.bridgeToken
+        },
+        body: JSON.stringify({
+          id: bank.desktopBankId || undefined,
+          name: bank.name || "插件本地题库",
+          description: bank.description || "来自浏览器插件本地导入",
+          questions: bank.questions.map((q, idx) => ({
+            number: String(q.number || idx + 1),
+            type: q.type || "单选题",
+            category: q.category || "",
+            prompt: q.prompt || "",
+            options: Array.isArray(q.options) ? q.options : [],
+            answer: q.answer || "",
+            judgeValue: q.judgeValue ?? null,
+            explanation: q.explanation || ""
+          }))
+        })
+      },
+      15000
+    );
+    if (!res.ok || !res.data?.ok) {
+      return { ok: false, error: res.data?.error || `推送题库失败（HTTP ${res.status}）` };
+    }
+    return { ok: true, ...res.data };
+  }
+
+  // ========== 答案、考点解析与历史记录双向同步 ==========
+
+  function normalizeSyncedHistoryEntry(item) {
+    if (!item || typeof item !== "object") return null;
+    const answer = String(item.answer || "").trim();
+    if (!answer) return null;
+    const recordId = String(item.recordId || item.id || "");
+    const timestamp = Number(item.timestamp || item.createdAt) || Date.now();
+    return {
+      id: recordId || crypto.randomUUID(),
+      recordId: recordId || undefined,
+      timestamp,
+      label: item.triggerSource === "bridge" ? "多端同步" : `桌面端 · ${item.qtype || "识题"}`,
+      qtype: String(item.qtype || "").slice(0, 160),
+      answer: answer.slice(0, 2000),
+      reason: String(item.reason || "").slice(0, 1800),
+      question: String(item.questionText || item.question || "").slice(0, 1800),
+      model: String(item.displayModel || item.model || "知微桌面端").slice(0, 160),
+      source: String(item.resultSource || item.source || "model"),
+      usedBackup: Boolean(item.usedBackup),
+      reordered: Boolean(item.reordered),
+      mappedOptions: Array.isArray(item.mappedOptions) ? item.mappedOptions : [],
+      durationMs: Number(item.durationMs || item.totalDurationMs) || 0,
+      fromDesktop: item.triggerSource !== "bridge"
+    };
+  }
+
+  async function mergeDesktopHistoryEntries(entries, { updateLatest = false } = {}) {
+    const valid = (Array.isArray(entries) ? entries : [])
+      .map(normalizeSyncedHistoryEntry)
+      .filter(Boolean);
+    if (!valid.length) return 0;
+
+    const stored = await chrome.storage.local.get("solveHistory").catch(() => ({}));
+    const existing = Array.isArray(stored?.solveHistory) ? stored.solveHistory : [];
+    const seenIds = new Set();
+    const merged = [];
+
+    for (const row of [...valid, ...existing]) {
+      const dedupeKey = row.recordId || row.id || `${row.timestamp}|${row.answer.slice(0, 40)}`;
+      if (seenIds.has(dedupeKey)) continue;
+      seenIds.add(dedupeKey);
+      merged.push(row);
+    }
+    merged.sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
+    await chrome.storage.local.set({ solveHistory: merged.slice(0, HISTORY_LIMIT) }).catch(() => {});
+
+    if (updateLatest && chrome.storage?.session?.set) {
+      const newest = valid[0];
+      const curSession = await chrome.storage.session.get("latestSolveResult").catch(() => ({}));
+      const curTs = Number(curSession?.latestSolveResult?.timestamp) || 0;
+      if (!curTs || newest.timestamp >= curTs) {
+        await chrome.storage.session.set({
+          latestSolveResult: {
+            recordId: newest.recordId || newest.id,
+            answer: newest.answer,
+            qtype: newest.qtype,
+            reason: newest.reason,
+            question: newest.question,
+            source: newest.source,
+            model: newest.model,
+            usedBackup: newest.usedBackup,
+            reordered: newest.reordered,
+            mappedOptions: newest.mappedOptions,
+            latencyMs: newest.durationMs,
+            timestamp: newest.timestamp,
+            fromDesktop: newest.fromDesktop
+          }
+        }).catch(() => {});
+      }
+    }
+    return valid.length;
+  }
+
+  async function syncHistory({ limit = 40 } = {}) {
+    await ensureHydrated();
+    if (!state.bridgeToken) return { ok: false, error: "尚未与桌面端配对", count: 0 };
+    const res = await fetchJsonWithTimeout(
+      `${BRIDGE_BASE}/bridge/history?limit=${encodeURIComponent(String(limit))}`,
+      {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          [TOKEN_HEADER]: state.bridgeToken
+        }
+      },
+      6000
+    );
+    if (!res.ok || !res.data?.ok) {
+      return { ok: false, error: res.data?.error || `拉取历史失败（HTTP ${res.status}）`, count: 0 };
+    }
+    const count = await mergeDesktopHistoryEntries(res.data.items || [], { updateLatest: true });
+    return { ok: true, count, total: Number(res.data.total) || count };
+  }
+
+  async function applyIncomingSolveSynced(payload) {
+    if (!payload || typeof payload !== "object") return;
+    if (payload.originClientId && state.clientId && payload.originClientId === state.clientId) {
+      return;
+    }
+    if (payload.status !== "done" || !payload.answer) return;
+    await mergeDesktopHistoryEntries([payload], { updateLatest: true });
+  }
+
+  // ========== 一键全量同步（配置 + Key + APK 状态 + 题库 + 答案解析历史）==========
+
+  async function fullSyncNow() {
+    await ensureHydrated();
+    if (!state.bridgeToken || state.status !== "connected") {
+      const conn = await probeAndConnect({ silent: false });
+      if (!conn.ok) {
+        return { ok: false, error: conn.error || "未连接到知微桌面端", state: publicState() };
+      }
+    }
+    const cfgRes = await pullConfig({ forceAlign: true });
+    if (!cfgRes.ok) {
+      return { ok: false, error: cfgRes.error || "配置同步失败", state: publicState() };
+    }
+    const [bankRes, histRes] = await Promise.all([
+      syncBanks({ force: true }),
+      syncHistory({ limit: 40 })
+    ]);
+    startSse();
+    return {
+      ok: true,
+      primarySummary: state.primarySummary,
+      syncMode: state.syncMode,
+      solveMode: state.solveMode,
+      bankCount: bankRes.ok ? bankRes.bankCount : state.syncedBankCount,
+      questionCount: bankRes.ok ? bankRes.questionCount : state.syncedQuestionCount,
+      historyCount: histRes.ok ? histRes.count : 0,
+      receiverRunning: state.receiverRunning,
+      receiverOnlineClients: state.receiverOnlineClients,
+      syncedAt: Date.now(),
+      state: publicState()
+    };
+  }
+
+  // ========== 配对与 SSE 实时通道 ==========
 
   async function pairWithNonce(pairNonce, isFromBundledFile = false) {
     const cleanNonce = String(pairNonce || "").trim();
@@ -271,8 +684,10 @@
       consumedPairNonce: isFromBundledFile ? cleanNonce : state.consumedPairNonce,
       lastError: ""
     });
-    const pulled = await pullConfig();
+    const pulled = await pullConfig({ forceAlign: true });
     if (pulled.ok) {
+      void syncBanks({ force: true }).catch(() => {});
+      void syncHistory({ limit: 30 }).catch(() => {});
       startSse();
     }
     return { ok: true, state: publicState() };
@@ -356,8 +771,17 @@
             });
             return true;
           }
-          if (evt === "config_updated" || evt === "bank_updated") {
+          if (evt === "config_updated") {
             await pullConfig();
+            return false;
+          }
+          if (evt === "bank_updated") {
+            await pullConfig();
+            await syncBanks({ force: false });
+            return false;
+          }
+          if (evt === "solve_synced" && payload) {
+            await applyIncomingSolveSynced(payload);
             return false;
           }
           if (evt === "status_updated" && payload) {
@@ -433,6 +857,7 @@
         if (!health.ok || !health.data?.ok) {
           throw new Error("桌面端桥接服务未响应");
         }
+        const remoteBanksVersion = Number(health.data.banksVersion) || 0;
         await persistState({
           desktopVersion: health.data.appVersion || "",
           configVersion: Number(health.data.configVersion) || state.configVersion
@@ -443,10 +868,13 @@
           return await pairWithNonce(manualNonce.trim(), false);
         }
 
-        // 2. 若已有本地持久化令牌，直接拉取配置并建立 SSE
+        // 2. 若已有本地持久化令牌，直接拉取配置并按需增量同步题库、建立 SSE
         if (state.bridgeToken) {
           const pulled = await pullConfig();
           if (pulled.ok) {
+            if (!state.lastBankSyncAt || remoteBanksVersion > state.banksVersion) {
+              void syncBanks({ force: !state.lastBankSyncAt }).catch(() => {});
+            }
             startSse();
             return { ok: true, state: publicState() };
           }
@@ -595,6 +1023,10 @@
     init,
     probeAndConnect,
     pullConfig,
+    syncBanks,
+    pushLocalBankToDesktop,
+    syncHistory,
+    fullSyncNow,
     getState: async () => {
       await ensureHydrated();
       return publicState();

@@ -70,6 +70,12 @@ export interface QuestionBankIndex {
   total: number;
 }
 
+export interface MappedOptionDetail {
+  pageLetter: string;
+  bankLetter: string;
+  text: string;
+}
+
 export interface MappedAnswer {
   canonicalKey: string;
   letters: string;
@@ -78,6 +84,7 @@ export interface MappedAnswer {
   singleAnswerOnly: string;
   qaAnswer: string;
   reordered: boolean;
+  mappedOptions?: MappedOptionDetail[];
   fuzzyScore?: number;
 }
 
@@ -161,11 +168,15 @@ export function stripLeadingQuestionMeta(text: unknown): string {
 }
 
 export function stripLeadingOptionLabel(text: unknown): string {
-  return String(text || "")
-    .normalize("NFKC")
-    .trim()
-    .replace(/^[A-Za-z]\s*(?:[.、．:：)）]\s*|\s+(?=\S))/, "")
-    .trim();
+  const s = String(text || "").normalize("NFKC").trim();
+  if (!s) return "";
+  // 带标点分隔符的前导字母（如 "A. xxx" / "B、xxx" / "C) xxx" / "a. xxx"），不误伤小写代码属性如 "a.b"
+  const punctStripped = s
+    .replace(/^[A-F]\s*[.、．:：)）]\s*(?=\S)/, "")
+    .replace(/^[a-f]\s*(?:[、．:：)）]\s*|\.\s+)(?=\S)/, "");
+  if (punctStripped !== s) return punctStripped.trim();
+  // 大写字母 + 空格 + 中文/数字/符号（避免误删英文选项中的冠词 "A variable"）
+  return s.replace(/^[A-F]\s+(?=[\u4e00-\u9fff0-9(（\[【+×√✓])/, "").trim();
 }
 
 export function normalizeMatchText(raw: unknown, { isStem = false } = {}): string {
@@ -307,7 +318,8 @@ export function buildQuestionBankIndex(banks: QuestionBankInput[]): QuestionBank
       const nonEmptyOptions: NormalizedOption[] = [];
 
       for (let i = 0; i < rawOptions.length; i++) {
-        const text = String(rawOptions[i] ?? "").trim();
+        const cleaned = stripLeadingOptionLabel(rawOptions[i]);
+        const text = cleaned || String(rawOptions[i] ?? "").trim();
         if (!text) continue;
         const norm = normalizeMatchText(text, { isStem: false });
         nonEmptyOptions.push({
@@ -358,7 +370,8 @@ function mapChoiceAnswerToPage(
   const usedLetters = new Set<string>();
   for (const opt of pageOptions) {
     const letter = String(opt?.letter || "").normalize("NFKC").trim().toUpperCase();
-    const raw = String(opt?.text || "").trim();
+    const cleaned = stripLeadingOptionLabel(opt?.text);
+    const raw = cleaned || String(opt?.text || "").trim();
     if (!/^[A-Z]$/.test(letter) || usedLetters.has(letter) || !raw) return null;
     usedLetters.add(letter);
     const norm = normalizeMatchText(raw, { isStem: false });
@@ -424,12 +437,21 @@ function mapChoiceAnswerToPage(
   if (!answerLetters) return null;
 
   const mappedLetters: string[] = [];
+  const mappedOptions: MappedOptionDetail[] = [];
   for (const ch of answerLetters) {
     const mapped = bankToPage.get(ch);
     if (!mapped) return null;
-    if (!mappedLetters.includes(mapped.letter)) mappedLetters.push(mapped.letter);
+    if (!mappedLetters.includes(mapped.letter)) {
+      mappedLetters.push(mapped.letter);
+      mappedOptions.push({
+        pageLetter: mapped.letter,
+        bankLetter: ch,
+        text: mapped.raw
+      });
+    }
   }
   mappedLetters.sort();
+  mappedOptions.sort((a, b) => a.pageLetter.localeCompare(b.pageLetter));
 
   if (entry.type === "单选题" && mappedLetters.length !== 1) return null;
   if (entry.type === "多选题" && (mappedLetters.length < 2 || mappedLetters.length !== new Set(answerLetters).size)) {
@@ -446,6 +468,7 @@ function mapChoiceAnswerToPage(
     singleAnswerOnly: `${lettersStr}（${shortType}）`,
     qaAnswer: lettersStr,
     reordered: lettersStr !== [...new Set(answerLetters)].sort().join(""),
+    mappedOptions,
     fuzzyScore: minOptionSim < 1 ? Number(minOptionSim.toFixed(3)) : undefined
   };
 }

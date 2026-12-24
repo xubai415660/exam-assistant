@@ -1,8 +1,9 @@
 pub mod browsers;
 pub mod server;
 
-use crate::banks::list_banks;
+use crate::banks::{list_banks, SyncedBankItem};
 use crate::db::Database;
+use crate::matcher::{BankQuestion, MappedOptionDetail};
 use crate::models::store::{
     get_active_route, get_config_version, get_provider, reveal_provider_api_key, SecretStore,
 };
@@ -20,6 +21,28 @@ use tokio::sync::{broadcast, watch};
 pub const BRIDGE_DEFAULT_PORT: u16 = 18766;
 pub const BRIDGE_TOKEN_HEADER: &str = "X-Lucid-Bridge-Token";
 
+pub fn normalize_solve_mode(raw: &str) -> &'static str {
+    match raw.trim() {
+        "bank_only" => "bank_only",
+        "model_only" => "model_only",
+        _ => "hybrid",
+    }
+}
+
+pub fn get_banks_version(db: &Database) -> i64 {
+    db.get_setting("banks_version")
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str::<i64>(&s).ok())
+        .unwrap_or(1)
+}
+
+pub fn bump_banks_version(db: &Database) -> i64 {
+    let next = get_banks_version(db) + 1;
+    let _ = db.set_setting("banks_version", &next.to_string());
+    next
+}
+
 // ========== 协议契约结构（严格对齐 packages/protocol/src/index.ts）==========
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -28,6 +51,7 @@ pub struct BridgeHealthResponse {
     pub ok: bool,
     pub app_version: String,
     pub config_version: i64,
+    pub banks_version: i64,
     pub supported_modes: Vec<String>,
     pub paired: bool,
 }
@@ -70,9 +94,23 @@ pub struct BridgeModelRoute {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct BridgeReceiverStatus {
+    pub running: bool,
+    pub port: u16,
+    pub lan_url: String,
+    pub public_url: String,
+    pub answer_url: String,
+    pub online_clients: usize,
+    pub push_recommended: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BridgeConfigSnapshot {
     pub config_version: i64,
+    pub banks_version: i64,
     pub sync_mode: String,
+    pub solve_mode: String,
     pub primary: BridgeModelRoute,
     pub backup_enabled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -82,7 +120,33 @@ pub struct BridgeConfigSnapshot {
     pub custom_prompt: Option<String>,
     pub auto_recognize_enabled: bool,
     pub enabled_bank_count: usize,
+    pub total_enabled_questions: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub receiver: Option<BridgeReceiverStatus>,
     pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum BridgeOptionInput {
+    Structured {
+        #[serde(default)]
+        letter: Option<String>,
+        text: String,
+    },
+    Plain(String),
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BridgePageQuestionInput {
+    pub page_number: Option<i32>,
+    #[serde(rename = "type", default)]
+    pub qtype: Option<String>,
+    pub stem: String,
+    #[serde(default)]
+    pub options: Vec<BridgeOptionInput>,
+    pub complete: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -91,8 +155,10 @@ pub struct BridgeSolveRequest {
     pub request_id: String,
     pub image_data_url: Option<String>,
     pub question_text: Option<String>,
-    pub options: Option<Vec<String>>,
+    pub options: Option<Vec<BridgeOptionInput>>,
+    pub questions: Option<Vec<BridgePageQuestionInput>>,
     pub layout: Option<String>,
+    pub solve_mode: Option<String>,
     pub force_model: Option<bool>,
 }
 
@@ -104,9 +170,87 @@ pub struct BridgeReportRequest {
     pub answer: Option<String>,
     pub reason: Option<String>,
     pub question_text: Option<String>,
+    pub options: Option<Vec<BridgeOptionInput>>,
+    pub qtype: Option<String>,
+    pub result_source: Option<String>,
     pub display_model: Option<String>,
+    pub reordered: Option<bool>,
+    pub mapped_options: Option<Vec<MappedOptionDetail>>,
     pub duration_ms: Option<u64>,
     pub timestamp: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BridgeBanksResponse {
+    pub ok: bool,
+    pub banks_version: i64,
+    pub unchanged: bool,
+    pub total_banks: usize,
+    pub total_questions: usize,
+    pub banks: Vec<SyncedBankItem>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BridgeBankPushRequest {
+    pub id: Option<String>,
+    pub name: String,
+    pub description: Option<String>,
+    pub questions: Vec<BankQuestion>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BridgeHistoryItem {
+    pub id: String,
+    pub created_at: i64,
+    pub trigger_source: String,
+    pub layout: String,
+    pub result_source: String,
+    pub status: String,
+    pub qtype: String,
+    pub question_text: String,
+    pub options: Vec<String>,
+    pub answer: String,
+    pub reason: String,
+    pub display_model: String,
+    pub used_backup: bool,
+    pub total_duration_ms: i64,
+    pub reordered: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub mapped_options: Vec<MappedOptionDetail>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BridgeHistoryResponse {
+    pub ok: bool,
+    pub total: i64,
+    pub items: Vec<BridgeHistoryItem>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BridgeSolveSyncedEvent {
+    pub record_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin_client_id: Option<String>,
+    pub trigger_source: String,
+    pub result_source: String,
+    pub status: String,
+    pub qtype: String,
+    pub question_text: String,
+    pub options: Vec<String>,
+    pub answer: String,
+    pub reason: String,
+    pub display_model: String,
+    pub used_backup: bool,
+    pub duration_ms: i64,
+    pub reordered: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub mapped_options: Vec<MappedOptionDetail>,
+    pub timestamp: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -130,9 +274,11 @@ pub struct BridgeStatusSnapshot {
     pub port: u16,
     pub bind_error: Option<String>,
     pub sync_mode: String,
+    pub solve_mode: String,
     pub auto_sync: bool,
     pub forward_hud: bool,
     pub config_version: i64,
+    pub banks_version: i64,
     pub online_count: usize,
     pub paired_clients: Vec<PairedClientItem>,
     pub install_dir: String,
@@ -177,6 +323,7 @@ pub struct BridgeService {
     running: AtomicBool,
     bind_error: Mutex<Option<String>>,
     sync_mode: Mutex<String>,
+    solve_mode: Mutex<String>,
     auto_sync: AtomicBool,
     forward_hud: AtomicBool,
     nonce_slot: Mutex<PairNonceSlot>,
@@ -193,6 +340,13 @@ impl BridgeService {
             .and_then(|s| serde_json::from_str::<String>(&s).ok())
             .filter(|m| m == "desktop_proxy" || m == "full_offline")
             .unwrap_or_else(|| "desktop_proxy".to_string());
+        let solve_mode = db
+            .get_setting("bridge_solve_mode")
+            .ok()
+            .flatten()
+            .and_then(|s| serde_json::from_str::<String>(&s).ok())
+            .map(|m| normalize_solve_mode(&m).to_string())
+            .unwrap_or_else(|| "hybrid".to_string());
         let auto_sync = db
             .get_setting("bridge_auto_sync")
             .ok()
@@ -217,6 +371,7 @@ impl BridgeService {
             running: AtomicBool::new(false),
             bind_error: Mutex::new(None),
             sync_mode: Mutex::new(sync_mode),
+            solve_mode: Mutex::new(solve_mode),
             auto_sync: AtomicBool::new(auto_sync),
             forward_hud: AtomicBool::new(forward_hud),
             nonce_slot: Mutex::new(PairNonceSlot {
@@ -244,6 +399,26 @@ impl BridgeService {
 
     pub fn get_sync_mode(&self) -> String {
         self.sync_mode.lock().unwrap().clone()
+    }
+
+    pub fn get_solve_mode(&self) -> String {
+        self.solve_mode.lock().unwrap().clone()
+    }
+
+    pub fn set_solve_mode(
+        &self,
+        db: &Database,
+        mode: &str,
+        app: Option<&AppHandle>,
+    ) -> Result<BridgeStatusSnapshot, String> {
+        let normalized = normalize_solve_mode(mode);
+        db.set_setting(
+            "bridge_solve_mode",
+            &serde_json::to_string(normalized).unwrap(),
+        )?;
+        *self.solve_mode.lock().unwrap() = normalized.to_string();
+        self.notify_config_updated(db, app);
+        Ok(self.status_snapshot(db))
     }
 
     pub fn get_auto_sync(&self) -> bool {
@@ -541,9 +716,11 @@ impl BridgeService {
             port: self.port,
             bind_error: self.bind_error.lock().unwrap().clone(),
             sync_mode: self.get_sync_mode(),
+            solve_mode: self.get_solve_mode(),
             auto_sync: self.get_auto_sync(),
             forward_hud: self.get_forward_hud(),
             config_version: get_config_version(db),
+            banks_version: get_banks_version(db),
             online_count,
             paired_clients: clients,
             install_dir: browsers::stable_extension_dir(&self.app_data_dir)
@@ -558,11 +735,14 @@ impl BridgeService {
         &self,
         db: &Database,
         secrets: &dyn SecretStore,
+        receiver: Option<BridgeReceiverStatus>,
     ) -> Result<BridgeConfigSnapshot, String> {
         let sync_mode = self.get_sync_mode();
+        let solve_mode = self.get_solve_mode();
         let include_keys = sync_mode == "full_offline";
         let route = get_active_route(db)?;
         let config_version = get_config_version(db);
+        let banks_version = get_banks_version(db);
 
         let build_route = |provider_id: &str,
                            model_id: &str,
@@ -602,9 +782,14 @@ impl BridgeService {
             build_route(&b.provider_id, &b.model_id, &b.reasoning_effort, &b.image_detail)
         });
 
-        let enabled_bank_count = list_banks(db)
-            .map(|list| list.into_iter().filter(|b| b.enabled).count())
-            .unwrap_or(0);
+        let enabled_banks: Vec<_> = list_banks(db)
+            .map(|list| list.into_iter().filter(|b| b.enabled).collect())
+            .unwrap_or_default();
+        let enabled_bank_count = enabled_banks.len();
+        let total_enabled_questions: usize = enabled_banks
+            .iter()
+            .map(|b| b.total_count.max(0) as usize)
+            .sum();
 
         let syllabus_mode = db
             .get_setting("syllabus_mode")
@@ -621,7 +806,9 @@ impl BridgeService {
 
         Ok(BridgeConfigSnapshot {
             config_version,
+            banks_version,
             sync_mode,
+            solve_mode,
             primary,
             backup_enabled: route.backup_enabled,
             backup,
@@ -629,6 +816,8 @@ impl BridgeService {
             custom_prompt,
             auto_recognize_enabled: false,
             enabled_bank_count,
+            total_enabled_questions,
+            receiver,
             updated_at: Utc::now().timestamp_millis(),
         })
     }
@@ -640,7 +829,9 @@ impl BridgeService {
             target_client_id: None,
             data_json: serde_json::json!({
                 "configVersion": ver,
+                "banksVersion": get_banks_version(db),
                 "syncMode": self.get_sync_mode(),
+                "solveMode": self.get_solve_mode(),
                 "timestamp": Utc::now().timestamp_millis()
             })
             .to_string(),
@@ -651,14 +842,22 @@ impl BridgeService {
     }
 
     pub fn notify_bank_updated(&self, db: &Database, app: Option<&AppHandle>) {
-        let enabled_count = list_banks(db)
-            .map(|list| list.into_iter().filter(|b| b.enabled).count())
-            .unwrap_or(0);
+        let banks_version = bump_banks_version(db);
+        let enabled_banks: Vec<_> = list_banks(db)
+            .map(|list| list.into_iter().filter(|b| b.enabled).collect())
+            .unwrap_or_default();
+        let enabled_count = enabled_banks.len();
+        let total_questions: usize = enabled_banks
+            .iter()
+            .map(|b| b.total_count.max(0) as usize)
+            .sum();
         let _ = self.event_tx.send(BridgeSseBroadcast {
             event_type: "bank_updated".to_string(),
             target_client_id: None,
             data_json: serde_json::json!({
+                "banksVersion": banks_version,
                 "enabledBankCount": enabled_count,
+                "totalEnabledQuestions": total_questions,
                 "configVersion": get_config_version(db),
                 "timestamp": Utc::now().timestamp_millis()
             })
@@ -666,6 +865,16 @@ impl BridgeService {
         });
         if let Some(a) = app {
             let _ = a.emit("bridge:status_changed", &self.status_snapshot(db));
+        }
+    }
+
+    pub fn notify_solve_synced(&self, event: &BridgeSolveSyncedEvent) {
+        if let Ok(data_json) = serde_json::to_string(event) {
+            let _ = self.event_tx.send(BridgeSseBroadcast {
+                event_type: "solve_synced".to_string(),
+                target_client_id: None,
+                data_json,
+            });
         }
     }
 }

@@ -165,6 +165,7 @@ pub fn run() {
             commands::bridge::extension_get_status,
             commands::bridge::extension_sync_now,
             commands::bridge::extension_set_sync_mode,
+            commands::bridge::extension_set_solve_mode,
             commands::bridge::extension_set_options,
             commands::bridge::extension_revoke_client,
             commands::bridge::extension_issue_pair_nonce,

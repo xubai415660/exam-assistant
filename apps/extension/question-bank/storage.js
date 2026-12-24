@@ -50,6 +50,16 @@ export async function addBank(bank) {
   });
 }
 
+export async function putBank(bank) {
+  const database = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction(STORE, "readwrite");
+    const request = transaction.objectStore(STORE).put(bank);
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(request.error || transaction.error);
+  });
+}
+
 export async function deleteBank(id) {
   const database = await openDatabase();
   return new Promise((resolve, reject) => {

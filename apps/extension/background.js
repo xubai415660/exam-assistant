@@ -1131,9 +1131,26 @@ function createDelivery(label, model, isCurrent) {
   };
 }
 
-function showLatestResult(summary, timestamp, model) {
+function showLatestResult(summary, timestamp, model, extra = {}) {
   if (!chrome.storage?.session?.set) return Promise.resolve();
-  return chrome.storage.session.set({ latestSolveResult: { answer: summary.answer, timestamp, model } })
+  const payload = {
+    answer: summary?.answer || "",
+    qtype: summary?.qtype || "",
+    reason: summary?.reason || "",
+    question: summary?.question || "",
+    source: extra.source || summary?.source || (String(model || "").includes("题库+") ? "hybrid" : String(model || "").includes("题库") ? "bank" : "model"),
+    model: model || "",
+    usedBackup: Boolean(extra.usedBackup),
+    reordered: Boolean(extra.reordered ?? summary?.reordered),
+    mappedOptions: Array.isArray(extra.mappedOptions ?? summary?.mappedOptions) ? (extra.mappedOptions ?? summary?.mappedOptions) : [],
+    bankName: extra.bankName || summary?.bankName || "",
+    missReason: extra.missReason || summary?.missReason || "",
+    missDetail: extra.missDetail || summary?.missDetail || "",
+    latencyMs: Number(extra.latencyMs) || 0,
+    recordId: extra.recordId || "",
+    timestamp: timestamp || Date.now()
+  };
+  return chrome.storage.session.set({ latestSolveResult: payload })
     .catch(() => console.warn("未能更新扩展的最新结果"));
 }
 
@@ -1142,12 +1159,21 @@ function saveResult(summary, metadata) {
   historyQueue = historyQueue.then(async () => {
     const { solveHistory } = await chrome.storage.local.get("solveHistory");
     const history = Array.isArray(solveHistory) ? solveHistory : [];
-    const entry = { id: crypto.randomUUID(), ...metadata };
+    const entry = {
+      id: metadata?.recordId || crypto.randomUUID(),
+      ...metadata,
+      source: metadata?.source || summary?.source || (String(metadata?.model || "").includes("题库+") ? "hybrid" : String(metadata?.model || "").includes("题库") ? "bank" : "model"),
+      reordered: Boolean(metadata?.reordered ?? summary?.reordered),
+      mappedOptions: Array.isArray(metadata?.mappedOptions ?? summary?.mappedOptions)
+        ? (metadata?.mappedOptions ?? summary?.mappedOptions)
+        : []
+    };
     // 为 200 条记录留出存储空间，移动端和本次显示仍接收完整模型输出。
     for (const [field, limit] of Object.entries({ answer: 2000, qtype: 160, reason: 1800, question: 1800 })) {
       entry[field] = String(summary?.[field] ?? "").slice(0, limit);
     }
-    await chrome.storage.local.set({ solveHistory: [entry, ...history].slice(0, HISTORY_LIMIT) });
+    const deduped = history.filter(item => item && item.id !== entry.id);
+    await chrome.storage.local.set({ solveHistory: [entry, ...deduped].slice(0, HISTORY_LIMIT) });
   }).catch(() => console.warn("识题结果未能保存到扩展历史"));
   return historyQueue;
 }
@@ -1167,6 +1193,8 @@ async function getFullSettings() {
     "modelCatalog",
     "backupModelCatalog",
     "displayMode",
+    "solveMode",
+    "uiThemeMode",
     ...outputKeys,
     "autoRecognizeEnabled",
     "syllabusMode",
@@ -1178,6 +1206,8 @@ async function getFullSettings() {
     modelCatalog: stored.modelCatalog,
     backupModelCatalog: stored.backupModelCatalog,
     displayMode: stored.displayMode === "qa" ? "qa" : "answer_only",
+    solveMode: ["bank_only", "hybrid", "model_only"].includes(stored.solveMode) ? stored.solveMode : "hybrid",
+    uiThemeMode: ["system", "light", "dark"].includes(stored.uiThemeMode) ? stored.uiThemeMode : "system",
     resultOutput: readResultOutput(stored),
     autoRecognizeEnabled: stored.autoRecognizeEnabled === true,
     webhookUrl: (typeof stored.webhookUrl === "string" && stored.webhookUrl.trim()) || phoneUrl,
@@ -1418,6 +1448,39 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     lucidDesktopBridge.probeAndConnect({ manualNonce: msg.pairNonce || "", silent: false })
       .then((res) => sendResponse(res))
       .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
+    return true;
+  }
+
+  if (msg.action === "DESKTOP_BRIDGE_FULL_SYNC") {
+    lucidDesktopBridge.fullSyncNow()
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
+    return true;
+  }
+
+  if (msg.action === "DESKTOP_BRIDGE_SYNC_BANKS") {
+    lucidDesktopBridge.syncBanks({ force: msg.force !== false })
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
+    return true;
+  }
+
+  if (msg.action === "DESKTOP_BRIDGE_PUSH_BANK") {
+    lucidDesktopBridge.pushLocalBankToDesktop(msg.bank)
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
+    return true;
+  }
+
+  if (msg.action === "SOLVE_WITH_MODEL_FALLBACK") {
+    (async () => {
+      try {
+        await dispatchToActiveTab("FORCE_SOLVE_MODEL", "popupFallback");
+        sendResponse({ success: true });
+      } catch (err) {
+        sendResponse({ success: false, error: err.message || String(err) });
+      }
+    })();
     return true;
   }
 
@@ -1675,7 +1738,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
       };
 
-      if (cfg.endpoint && cfg.apiKey && cfg.model) {
+      if (lucidDesktopBridge.isProxyActive() && !cfg.apiKey) {
+        const proxyRes = await lucidDesktopBridge.testDesktopProxyHealth();
+        result.api = proxyRes.success
+          ? { ok: true, latencyMs: proxyRes.latencyMs, slow: false, text: `${proxyRes.latencyMs}ms · 桌面代理OK` }
+          : { ok: false, text: (proxyRes.error || "桌面代理不可达").slice(0, 38) };
+      } else if (cfg.endpoint && cfg.apiKey && cfg.model) {
         const primaryRoute = routeFor(cfg);
         const t = await runSingleModelTest(primaryRoute, cfg.imageDetail, catalogForRoute(primaryRoute, settings));
         if (t.success && t.visionSupported) {
@@ -1964,84 +2032,279 @@ chrome.runtime.onConnect.addListener((port) => {
       delivery.sync(current, result);
     };
 
+    const toStructuredOptions = (opts) =>
+      Array.isArray(opts)
+        ? opts
+            .map((opt) => {
+              if (typeof opt === "string") return { letter: "", text: opt.trim() };
+              return {
+                letter: String(opt?.letter || "").trim().toUpperCase(),
+                text: String(opt?.text || "").trim()
+              };
+            })
+            .filter((o) => o.text)
+        : [];
+
+    const toBridgeQuestions = (list) =>
+      Array.isArray(list)
+        ? list
+            .map((q, idx) => ({
+              pageNumber: Number.isInteger(q?.pageNumber) ? q.pageNumber : idx + 1,
+              type: q?.type ? String(q.type) : undefined,
+              stem: String(q?.stem || "").trim(),
+              options: toStructuredOptions(q?.options),
+              complete: q?.complete !== false
+            }))
+            .filter((q) => q.stem || q.options.length > 0)
+        : [];
+
+    const formatExtractedPreview = (list) => {
+      if (!Array.isArray(list) || !list.length) return "";
+      const first = list[0];
+      const lines = [String(first?.stem || "").trim()];
+      for (const opt of Array.isArray(first?.options) ? first.options : []) {
+        const txt = String(opt?.text || "").trim();
+        if (!txt) continue;
+        lines.push(opt?.letter ? `${opt.letter}. ${txt}` : txt);
+      }
+      return lines.filter(Boolean).join("\n");
+    };
+
     try {
       const tab = port.sender?.tab;
       if (!tab) throw new Error("未找到发起识题的标签页。");
 
-      // === 本地题库优先匹配（单题全命中或多题全命中时跳过截图与模型请求，支持离线秒出）===
+      const solveStartedAt = Date.now();
+      const forceModelOverride = msg.forceModelOverride === true || msg.preferBackup === true;
+      const effectiveSolveMode = forceModelOverride
+        ? "model_only"
+        : (["bank_only", "hybrid", "model_only"].includes(msg.solveMode)
+            ? msg.solveMode
+            : settings.solveMode);
+
+      const extractedList = Array.isArray(msg.extractedQuestions) ? msg.extractedQuestions : [];
+      const structuredQuestions = toBridgeQuestions(extractedList);
+
+      // === 阶段 1：本地 + 桌面同步题库优先严检（非 model_only 时执行，0 Token 秒出）===
       let mixedBankReport = null;
-      if (!msg.preferBackup && Array.isArray(msg.extractedQuestions) && msg.extractedQuestions.length > 0) {
-        const bankIndex = await getQuestionBankIndex();
-        if (!isCurrent()) return;
-        if (bankIndex && bankIndex.total > 0) {
-          const bankReport = examQuestionBankMatcher.matchPageQuestions(bankIndex, msg.extractedQuestions);
-          if (bankReport.allHit) {
-            if (isAutoTask && !(await isAutoRecognizeEnabled())) {
-              abortedByAutoOff = true;
-              delivery?.cancel();
+      let bankMissDiag = null;
+      if (effectiveSolveMode !== "model_only") {
+        if (extractedList.length > 0) {
+          const bankIndex = await getQuestionBankIndex();
+          if (!isCurrent()) return;
+          if (bankIndex && bankIndex.total > 0) {
+            const bankReport = examQuestionBankMatcher.matchPageQuestions(bankIndex, extractedList, {
+              ocrTolerance: true
+            });
+            if (bankReport.allHit) {
+              if (isAutoTask && !(await isAutoRecognizeEnabled())) {
+                abortedByAutoOff = true;
+                delivery?.cancel();
+                return;
+              }
+              const summary = bankReport.total === 1 && effectiveLayout !== "multi"
+                ? examQuestionBankMatcher.buildSingleBankSummary(bankReport.hits[0], mode)
+                : examQuestionBankMatcher.buildMultiBankSummary(bankReport, mode);
+              const model = "本地题库";
+              const timestamp = Date.now();
+              const latencyMs = Math.max(1, timestamp - solveStartedAt);
+              const reportReqId = crypto.randomUUID();
+              resultCommitted = true;
+              safePost({ type: "CAPTURED" });
+              safePost({ type: "DONE", mode, usedModel: model, usedBackup: false, badgeExtra: "题库", summary });
+              refreshAnswerBookmark(undefined, tab.id, summary.answer);
+              const latestSettings = await getFullSettings().catch(() => settings);
+              await Promise.allSettled([
+                showLatestResult(summary, timestamp, model, {
+                  source: "bank",
+                  latencyMs,
+                  reordered: summary.reordered,
+                  mappedOptions: summary.mappedOptions,
+                  bankName: summary.bankName
+                }),
+                finishDelivery({
+                  ...summary,
+                  requestId: reportReqId,
+                  status: "done",
+                  model,
+                  usedBackup: false,
+                  extensionStatus: buildExtensionStatusPayload(latestSettings),
+                  timestamp
+                }),
+                saveResult(summary, {
+                  timestamp,
+                  label: (msg.triggerLabel || "").slice(0, 160),
+                  model,
+                  source: "bank",
+                  usedBackup: false,
+                  layout: effectiveLayout,
+                  reordered: summary.reordered,
+                  mappedOptions: summary.mappedOptions
+                }),
+                lucidDesktopBridge.reportResult({
+                  requestId: reportReqId,
+                  status: "done",
+                  answer: summary.answer || "",
+                  reason: summary.reason || "",
+                  questionText: summary.question || "",
+                  options: extractedList.length === 1 ? toStructuredOptions(extractedList[0]?.options) : undefined,
+                  qtype: summary.qtype || "",
+                  resultSource: "bank",
+                  displayModel: model,
+                  reordered: Boolean(summary.reordered),
+                  mappedOptions: Array.isArray(summary.mappedOptions) ? summary.mappedOptions : [],
+                  durationMs: latencyMs,
+                  timestamp
+                })
+              ]);
               return;
             }
-            const summary = bankReport.total === 1 && effectiveLayout !== "multi"
-              ? examQuestionBankMatcher.buildSingleBankSummary(bankReport.hits[0], mode)
-              : examQuestionBankMatcher.buildMultiBankSummary(bankReport, mode);
-            const model = "本地题库";
-            const timestamp = Date.now();
-            resultCommitted = true;
-            safePost({ type: "CAPTURED" });
-            safePost({ type: "DONE", mode, usedModel: model, usedBackup: false, badgeExtra: "题库", summary });
-            refreshAnswerBookmark(undefined, tab.id, summary.answer);
-            const latestSettings = await getFullSettings().catch(() => settings);
-            await Promise.allSettled([
-              showLatestResult(summary, timestamp, model),
-              finishDelivery({
-                ...summary,
-                status: "done",
-                model,
-                usedBackup: false,
-                extensionStatus: buildExtensionStatusPayload(latestSettings),
-                timestamp
-              }),
-              saveResult(summary, {
-                timestamp, label: (msg.triggerLabel || "").slice(0, 160), model, usedBackup: false, layout: effectiveLayout
-              })
-            ]);
-            return;
+            if ((effectiveLayout === "multi" || bankReport.total >= 2) && bankReport.anyHit && !bankReport.allHit) {
+              mixedBankReport = bankReport;
+            }
+            const firstMiss = bankReport.misses[0]?.match;
+            bankMissDiag = examQuestionBankMatcher.describeMissReason(firstMiss?.reason || "stem_not_found", firstMiss);
+          } else {
+            bankMissDiag = examQuestionBankMatcher.describeMissReason("empty_index");
           }
-          if ((effectiveLayout === "multi" || bankReport.total >= 2) && bankReport.anyHit && !bankReport.allHit) {
-            mixedBankReport = bankReport;
-          }
+        } else {
+          bankMissDiag = examQuestionBankMatcher.describeMissReason("empty_stem");
         }
       }
 
-      // === 知微桌面端安全代理模式（默认 desktop_proxy，零明文 Key 落浏览器）===
+      // === 阶段 2：仅题库模式（bank_only）严格绝不调用大模型 ===
+      if (effectiveSolveMode === "bank_only") {
+        // 若桌面端在线且本地未命中，允许做一次桌面端纯题库查询（桌面端同样严格绝不调模型）
+        if (lucidDesktopBridge.isConnected() && structuredQuestions.length > 0) {
+          try {
+            const solveReqId = crypto.randomUUID();
+            const bankOnlyResp = await lucidDesktopBridge.proxySolve({
+              requestId: solveReqId,
+              questionText: structuredQuestions.length === 1 ? structuredQuestions[0].stem : undefined,
+              options: structuredQuestions.length === 1 ? structuredQuestions[0].options : undefined,
+              questions: structuredQuestions,
+              layout: effectiveLayout === "multi" || structuredQuestions.length > 1 ? "multi" : "single",
+              solveMode: "bank_only",
+              forceModel: false
+            });
+            if (!isCurrent()) return;
+            if (bankOnlyResp.source === "bank" && bankOnlyResp.answer) {
+              const summary = {
+                answer: bankOnlyResp.answer,
+                qtype: bankOnlyResp.qtype || "",
+                reason: bankOnlyResp.reason || "",
+                question: bankOnlyResp.question || formatExtractedPreview(extractedList),
+                raw: bankOnlyResp.answer,
+                source: "bank",
+                reordered: Boolean(bankOnlyResp.reordered),
+                mappedOptions: Array.isArray(bankOnlyResp.mappedOptions) ? bankOnlyResp.mappedOptions : [],
+                bankName: bankOnlyResp.bankName || "桌面题库"
+              };
+              const timestamp = Date.now();
+              resultCommitted = true;
+              safePost({ type: "CAPTURED" });
+              safePost({ type: "DONE", mode, usedModel: "本地题库", usedBackup: false, badgeExtra: "题库", summary });
+              refreshAnswerBookmark(undefined, tab.id, summary.answer);
+              const latestSettings = await getFullSettings().catch(() => settings);
+              await Promise.allSettled([
+                showLatestResult(summary, timestamp, "本地题库", {
+                  source: "bank",
+                  latencyMs: bankOnlyResp.latencyMs || (timestamp - solveStartedAt),
+                  recordId: bankOnlyResp.recordId || ""
+                }),
+                finishDelivery({
+                  ...summary,
+                  requestId: solveReqId,
+                  status: "done",
+                  model: "本地题库",
+                  usedBackup: false,
+                  extensionStatus: buildExtensionStatusPayload(latestSettings),
+                  timestamp
+                }),
+                saveResult(summary, {
+                  recordId: bankOnlyResp.recordId || undefined,
+                  timestamp,
+                  label: (msg.triggerLabel || "").slice(0, 160),
+                  model: "本地题库",
+                  source: "bank",
+                  usedBackup: false,
+                  layout: effectiveLayout
+                })
+              ]);
+              return;
+            }
+            if (bankOnlyResp.missReason || bankOnlyResp.missDetail) {
+              bankMissDiag = {
+                code: bankOnlyResp.missReason || "stem_not_found",
+                label: examQuestionBankMatcher.describeMissReason(bankOnlyResp.missReason || "stem_not_found").label,
+                detail: bankOnlyResp.missDetail || bankMissDiag?.detail || "桌面与本地题库均未命中"
+              };
+            }
+          } catch (_) {
+            // 桌面不可达时仍严格遵守 bank_only 不调模型，返回本地诊断
+          }
+        }
+
+        const diag = bankMissDiag || examQuestionBankMatcher.describeMissReason("stem_not_found");
+        const partialSummary = mixedBankReport
+          ? examQuestionBankMatcher.buildMultiBankSummary(mixedBankReport, mode)
+          : null;
+        const missSummary = {
+          answer: partialSummary?.answer || "",
+          qtype: partialSummary ? "仅题库部分命中" : "仅题库未命中",
+          reason: `仅题库模式（零模型消耗）：${diag.detail}。如需大模型解答，请点击「改用大模型解答此题」。`,
+          question: partialSummary?.question || formatExtractedPreview(extractedList),
+          raw: partialSummary?.raw || "",
+          source: "miss",
+          missReason: diag.code,
+          missDetail: diag.detail,
+          reordered: Boolean(partialSummary?.reordered),
+          mappedOptions: Array.isArray(partialSummary?.mappedOptions) ? partialSummary.mappedOptions : [],
+          canFallbackModel: true
+        };
+        const timestamp = Date.now();
+        resultCommitted = true;
+        safePost({ type: "CAPTURED" });
+        safePost({
+          type: "MISS",
+          mode,
+          usedModel: "仅题库模式",
+          badgeExtra: "未命中",
+          summary: missSummary
+        });
+        await showLatestResult(missSummary, timestamp, "仅题库模式", {
+          source: "miss",
+          missReason: diag.code,
+          missDetail: diag.detail,
+          latencyMs: Math.max(1, timestamp - solveStartedAt)
+        });
+        return;
+      }
+
+      // === 阶段 3：知微桌面端安全代理模式（默认 desktop_proxy，零明文 Key 落浏览器）===
       if (lucidDesktopBridge.isProxyActive()) {
         deliveryStarted = true;
         delivery.sync(settings);
         const statusText = msg.triggerLabel
           ? `${msg.triggerLabel} 桌面代理识题中...`
-          : "桌面代理识题中...";
+          : (effectiveSolveMode === "model_only" ? "桌面纯模型识题中..." : "桌面代理识题中...");
         const captured = await captureAndProcessImage(tab, msg.cropInfo, isCurrent, () => {
           safePost({ type: "CAPTURED" });
           safePost({ type: "STATUS", text: statusText });
         });
         if (!isCurrent()) return;
-        const singleExtracted =
-          Array.isArray(msg.extractedQuestions) && msg.extractedQuestions.length === 1
-            ? msg.extractedQuestions[0]
-            : null;
+        const singleStructured = structuredQuestions.length === 1 ? structuredQuestions[0] : null;
         const solveReqId = crypto.randomUUID();
-        // 严格对齐 packages/protocol/src/index.ts BridgeSolveRequest
+        // 严格对齐 packages/protocol/src/index.ts BridgeSolveRequest：透传真实 { letter, text }[] 与多题 questions[]
         const proxyResp = await lucidDesktopBridge.proxySolve({
           requestId: solveReqId,
           imageDataUrl: captured.dataUrl,
-          questionText: singleExtracted?.stem ? String(singleExtracted.stem) : undefined,
-          options: Array.isArray(singleExtracted?.options)
-            ? singleExtracted.options
-                .map((opt) => (typeof opt === "string" ? opt : String(opt?.text || "")))
-                .filter(Boolean)
-            : undefined,
-          layout: effectiveLayout === "multi" ? "multi" : "single",
-          forceModel: Boolean(msg.preferBackup)
+          questionText: singleStructured?.stem || undefined,
+          options: singleStructured?.options?.length ? singleStructured.options : undefined,
+          questions: structuredQuestions.length ? structuredQuestions : undefined,
+          layout: effectiveLayout === "multi" || structuredQuestions.length > 1 ? "multi" : "single",
+          solveMode: effectiveSolveMode,
+          forceModel: effectiveSolveMode === "model_only"
         });
         if (!isCurrent()) return;
         if (isAutoTask && !(await isAutoRecognizeEnabled())) {
@@ -2049,22 +2312,44 @@ chrome.runtime.onConnect.addListener((port) => {
           delivery?.cancel();
           return;
         }
+        const resolvedSource = proxyResp.source || "model";
+        const resolvedMissReason = resolvedSource !== "bank"
+          ? (proxyResp.missReason || (effectiveSolveMode === "hybrid" ? bankMissDiag?.code : "") || "")
+          : "";
+        const resolvedMissDetail = resolvedSource !== "bank"
+          ? (proxyResp.missDetail || (effectiveSolveMode === "hybrid" ? bankMissDiag?.detail : "") || "")
+          : "";
         const summary = {
           answer: proxyResp.answer || "",
           qtype: proxyResp.qtype || "",
-          reason: proxyResp.reason || ""
+          reason: proxyResp.reason || "",
+          question: proxyResp.question || formatExtractedPreview(extractedList),
+          raw: proxyResp.answer || "",
+          source: resolvedSource,
+          reordered: Boolean(proxyResp.reordered),
+          mappedOptions: Array.isArray(proxyResp.mappedOptions) ? proxyResp.mappedOptions : [],
+          bankName: proxyResp.bankName || "",
+          missReason: resolvedMissReason,
+          missDetail: resolvedMissDetail
         };
         const model = proxyResp.displayModel || proxyResp.model || "知微桌面端";
         const usedBackup = Boolean(proxyResp.usedBackup);
         const badgeExtra =
-          proxyResp.source === "bank" ? "桌面题库" : usedBackup ? "备线" : "桌面代理";
+          resolvedSource === "bank" ? "题库"
+          : resolvedSource === "hybrid" ? "混合"
+          : usedBackup ? "备线" : "模型";
         const timestamp = Date.now();
         resultCommitted = true;
         safePost({ type: "DONE", mode, usedModel: model, usedBackup, badgeExtra, summary });
         refreshAnswerBookmark(undefined, tab.id, summary.answer);
         const latestSettings = await getFullSettings().catch(() => settings);
         await Promise.allSettled([
-          showLatestResult(summary, timestamp, model),
+          showLatestResult(summary, timestamp, model, {
+            source: resolvedSource,
+            usedBackup,
+            latencyMs: proxyResp.latencyMs || (timestamp - solveStartedAt),
+            recordId: proxyResp.recordId || ""
+          }),
           finishDelivery({
             ...summary,
             requestId: solveReqId,
@@ -2075,9 +2360,11 @@ chrome.runtime.onConnect.addListener((port) => {
             timestamp
           }),
           saveResult(summary, {
+            recordId: proxyResp.recordId || undefined,
             timestamp,
             label: (msg.triggerLabel || "").slice(0, 160),
             model: model.slice(0, 160),
+            source: resolvedSource,
             usedBackup,
             layout: effectiveLayout
           })
@@ -2173,22 +2460,39 @@ chrome.runtime.onConnect.addListener((port) => {
 
       let summary = parseAnswerSummary(finalResult);
       let model = usedRoute.model;
-      let badgeExtra = usedRoute.name === "备线" ? "备线" : "";
+      let resultSource = "model";
+      let badgeExtra = usedRoute.name === "备线" ? "备线" : "模型";
       if (mixedBankReport) {
         summary = examQuestionBankMatcher.mergeMultiQuestionAnswers(mixedBankReport, summary, mode);
         model = `题库+${usedRoute.model}`;
-        badgeExtra = "题库+模型";
+        resultSource = "hybrid";
+        badgeExtra = "混合";
+      } else {
+        summary.source = "model";
+      }
+      if (effectiveSolveMode === "hybrid" && bankMissDiag) {
+        summary.missReason = bankMissDiag.code;
+        summary.missDetail = bankMissDiag.detail;
       }
       const usedBackup = usedRoute.name === "备线";
       const timestamp = Date.now();
+      const latencyMs = Math.max(1, timestamp - solveStartedAt);
+      const reportReqId = crypto.randomUUID();
       resultCommitted = true;
       safePost({ type: "DONE", mode, usedModel: model, usedBackup, badgeExtra, summary });
       refreshAnswerBookmark(undefined, tab.id, summary.answer);
       const latestSettings = await getFullSettings().catch(() => settings);
       await Promise.allSettled([
-        showLatestResult(summary, timestamp, model),
+        showLatestResult(summary, timestamp, model, {
+          source: resultSource,
+          usedBackup,
+          latencyMs,
+          missReason: summary.missReason || "",
+          missDetail: summary.missDetail || ""
+        }),
         finishDelivery({
           ...summary,
+          requestId: reportReqId,
           status: "done",
           model,
           usedBackup,
@@ -2196,15 +2500,26 @@ chrome.runtime.onConnect.addListener((port) => {
           timestamp
         }),
         saveResult(summary, {
-          timestamp, label: (msg.triggerLabel || "").slice(0, 160), model: model.slice(0, 160), usedBackup, layout: effectiveLayout
+          timestamp,
+          label: (msg.triggerLabel || "").slice(0, 160),
+          model: model.slice(0, 160),
+          source: resultSource,
+          usedBackup,
+          layout: effectiveLayout
         }),
         lucidDesktopBridge.reportResult({
-          requestId: crypto.randomUUID(),
+          requestId: reportReqId,
           status: "done",
           answer: summary.answer || "",
           reason: summary.reason || "",
-          questionText: summary.question || "",
+          questionText: summary.question || formatExtractedPreview(extractedList),
+          options: extractedList.length === 1 ? toStructuredOptions(extractedList[0]?.options) : undefined,
+          qtype: summary.qtype || "",
+          resultSource,
           displayModel: model.slice(0, 160),
+          reordered: Boolean(summary.reordered),
+          mappedOptions: Array.isArray(summary.mappedOptions) ? summary.mappedOptions : [],
+          durationMs: latencyMs,
           timestamp
         })
       ]);

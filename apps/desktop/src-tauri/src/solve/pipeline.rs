@@ -605,6 +605,7 @@ where
                             bank_name: res.bank_name.unwrap_or_else(|| "本地题库".to_string()),
                             question_id: bq.as_ref().and_then(|x| x.id),
                             reordered: mapped.reordered,
+                            mapped_options: mapped.mapped_options,
                             qtype,
                             answer_display: mapped.answer_display,
                             multi_token: mapped.multi_token,
@@ -1075,6 +1076,33 @@ fn emit_pipeline_event_to_app(app: &AppHandle, solve_svc: &SolveService, ev: Pip
             }
             let _ = app.emit("solve:done", d.as_ref());
             let _ = app.emit("lucid:hud-payload", &d.hud_payload);
+            if let Some(bridge) = app.try_state::<crate::bridge::BridgeService>() {
+                let rec = &d.record;
+                let reordered = rec.bank_hits.iter().any(|h| h.reordered);
+                let mapped_options = rec
+                    .bank_hits
+                    .iter()
+                    .flat_map(|h| h.mapped_options.clone())
+                    .collect();
+                bridge.notify_solve_synced(&crate::bridge::BridgeSolveSyncedEvent {
+                    record_id: rec.id.clone(),
+                    origin_client_id: None,
+                    trigger_source: rec.trigger_source.clone(),
+                    result_source: rec.result_source.clone(),
+                    status: rec.status.clone(),
+                    qtype: rec.qtype.clone(),
+                    question_text: rec.question_text.clone(),
+                    options: rec.options.clone(),
+                    answer: rec.answer.clone(),
+                    reason: rec.reason.clone(),
+                    display_model: rec.display_model.clone(),
+                    used_backup: rec.used_backup,
+                    duration_ms: rec.total_duration_ms,
+                    reordered,
+                    mapped_options,
+                    timestamp: rec.created_at,
+                });
+            }
             if let Some(receiver) =
                 app.try_state::<std::sync::Arc<crate::receiver::ReceiverService>>()
             {

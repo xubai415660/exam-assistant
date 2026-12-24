@@ -31,11 +31,22 @@ const SYLLABUS_HINTS = {
   custom: "当前：使用下方自定义考纲与判分要求。"
 };
 
+const SOLVE_MODE_META = {
+  bank_only: { label: "仅题库", hint: "仅检索本地与同步题库，绝不消耗模型额度" },
+  hybrid: { label: "混合·题库优先", hint: "题库优先 0 Token 秒出，未命中自动回退大模型" },
+  model_only: { label: "纯大模型", hint: "跳过题库直连多模态视觉大模型" }
+};
+
+const THEME_MODES = ["system", "light", "dark"];
+const THEME_ICONS = { system: "◐", light: "☀", dark: "☾" };
+const THEME_TITLES = { system: "主题：跟随系统（点击切浅色）", light: "主题：浅色（点击切深色）", dark: "主题：深色（点击跟随系统）" };
+
 // DOM Refs
 const popupShell = document.getElementById("popupShell");
 const popupBody = document.getElementById("popupBody");
 const globalStatus = document.getElementById("globalStatus");
 const healthCheckBtn = document.getElementById("healthCheckBtn");
+const themeToggleBtn = document.getElementById("themeToggleBtn");
 const hApiDot = document.getElementById("hApiDot");
 const hApiTxt = document.getElementById("hApiTxt");
 const hPageDot = document.getElementById("hPageDot");
@@ -46,13 +57,37 @@ const hBakDot = document.getElementById("hBakDot");
 const hBakTxt = document.getElementById("hBakTxt");
 
 const autoRecognizeBar = document.getElementById("autoRecognizeBar");
-const autoRecognizeDot = document.getElementById("autoRecognizeDot");
-const autoRecognizeStateBadge = document.getElementById("autoRecognizeStateBadge");
-const autoRecognizeDesc = document.getElementById("autoRecognizeDesc");
 const autoRecognizeToggle = document.getElementById("autoRecognizeToggle");
 const autoRulesNotice = document.getElementById("autoRulesNotice");
 const autoRuleClickRow = document.getElementById("autoRuleClickRow");
 const autoRuleScrollRow = document.getElementById("autoRuleScrollRow");
+
+const solveModeHint = document.getElementById("solveModeHint");
+const fullSyncBtn = document.getElementById("fullSyncBtn");
+const syncSummaryPrimary = document.getElementById("syncSummaryPrimary");
+const syncSummaryMode = document.getElementById("syncSummaryMode");
+const syncFeedbackText = document.getElementById("syncFeedbackText");
+const desktopBridgeCapsule = document.getElementById("desktopBridgeCapsule");
+const desktopBridgeCapsuleText = document.getElementById("desktopBridgeCapsuleText");
+
+const latestQtypeBadge = document.getElementById("latestQtypeBadge");
+const latestSourceBadge = document.getElementById("latestSourceBadge");
+const latestTimeMeta = document.getElementById("latestTimeMeta");
+const copyLatestBtn = document.getElementById("copyLatestBtn");
+const latestMapBar = document.getElementById("latestMapBar");
+const latestMissBar = document.getElementById("latestMissBar");
+const fallbackModelBtn = document.getElementById("fallbackModelBtn");
+const latestDetailsFold = document.getElementById("latestDetailsFold");
+const latestReasonWrap = document.getElementById("latestReasonWrap");
+const latestReasonText = document.getElementById("latestReasonText");
+const latestQuestionWrap = document.getElementById("latestQuestionWrap");
+const latestQuestionText = document.getElementById("latestQuestionText");
+
+const accChannelsBadge = document.getElementById("accChannelsBadge");
+const accModelsBadge = document.getElementById("accModelsBadge");
+const accSyllabusBadge = document.getElementById("accSyllabusBadge");
+const accHistory = document.getElementById("accHistory");
+const jumpHistoryBtn = document.getElementById("jumpHistoryBtn");
 
 const endpointInput = document.getElementById("endpointInput");
 const apiKeyInput = document.getElementById("apiKeyInput");
@@ -151,6 +186,9 @@ const modelFields = {
 };
 const modelCatalogs = {};
 let autoRecognizeEnabled = false;
+let currentSolveMode = "hybrid";
+let currentUiThemeMode = "system";
+let localBankStats = { bankCount: 0, questionCount: 0 };
 let currentReasoningEffort = "";
 let currentImageDetail = "auto";
 let resultOutput = readResultOutput();
@@ -167,6 +205,94 @@ let lastBookmarkTree = null;
 let bookmarkRefreshSeq = 0;
 let bookmarkSyncTimer = null;
 let outputSyncSeq = 0;
+let syncFeedbackTimer = null;
+
+function applyUiTheme(mode) {
+  currentUiThemeMode = THEME_MODES.includes(mode) ? mode : "system";
+  const resolved = currentUiThemeMode === "system"
+    ? (window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark")
+    : currentUiThemeMode;
+  document.documentElement.dataset.theme = resolved;
+  if (themeToggleBtn) {
+    themeToggleBtn.textContent = THEME_ICONS[currentUiThemeMode];
+    themeToggleBtn.title = THEME_TITLES[currentUiThemeMode];
+  }
+}
+
+window.matchMedia?.("(prefers-color-scheme: light)").addEventListener?.("change", () => {
+  if (currentUiThemeMode === "system") applyUiTheme("system");
+});
+
+themeToggleBtn?.addEventListener("click", async () => {
+  const next = THEME_MODES[(THEME_MODES.indexOf(currentUiThemeMode) + 1) % THEME_MODES.length];
+  applyUiTheme(next);
+  await chrome.storage.local.set({ uiThemeMode: next }).catch(() => {});
+});
+
+function renderSolveModeControls() {
+  document.querySelectorAll("#solveModeGroup .strategy-btn").forEach((btn) => {
+    const active = btn.dataset.solveMode === currentSolveMode;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  });
+  const meta = SOLVE_MODE_META[currentSolveMode] || SOLVE_MODE_META.hybrid;
+  if (solveModeHint) solveModeHint.textContent = meta.hint;
+}
+
+document.querySelectorAll("#solveModeGroup .strategy-btn").forEach((btn) => {
+  btn.addEventListener("click", async () => {
+    const next = btn.dataset.solveMode;
+    if (!SOLVE_MODE_META[next]) return;
+    currentSolveMode = next;
+    renderSolveModeControls();
+    await chrome.storage.local.set({ solveMode: next }).catch(() => {});
+    setStatus(`识题策略已切换为「${SOLVE_MODE_META[next].label}」。`, "ok");
+  });
+});
+
+function refreshLocalBankStats() {
+  if (typeof indexedDB === "undefined") return Promise.resolve(localBankStats);
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open("question-bank", 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains("banks")) {
+          req.result.createObjectStore("banks", { keyPath: "id" });
+        }
+      };
+      req.onsuccess = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains("banks")) {
+          db.close();
+          resolve(localBankStats);
+          return;
+        }
+        const tx = db.transaction("banks", "readonly");
+        const allReq = tx.objectStore("banks").getAll();
+        allReq.onsuccess = () => {
+          const rows = Array.isArray(allReq.result) ? allReq.result : [];
+          const enabledRows = rows.filter(b => b && b.enabled !== false);
+          localBankStats = {
+            bankCount: enabledRows.length,
+            questionCount: enabledRows.reduce((sum, b) => sum + (Array.isArray(b.questions) ? b.questions.length : 0), 0)
+          };
+          db.close();
+          if (typeof renderDesktopBridgeStatus === "function") {
+            renderDesktopBridgeStatus(lastDesktopBridgeState);
+          }
+          resolve(localBankStats);
+        };
+        allReq.onerror = () => {
+          db.close();
+          resolve(localBankStats);
+        };
+      };
+      req.onerror = () => resolve(localBankStats);
+    } catch (_) {
+      resolve(localBankStats);
+    }
+  });
+}
 
 function setStatus(text, type = "info") {
   globalStatus.textContent = text;
@@ -181,23 +307,18 @@ function setHealthLight(dotEl, txtEl, state, text) {
 function renderAutoRecognizeControls() {
   autoRecognizeToggle.checked = autoRecognizeEnabled;
   autoRecognizeBar.classList.toggle("is-on", autoRecognizeEnabled);
-  autoRecognizeDot.className = `h-dot ${autoRecognizeEnabled ? "ok" : ""}`;
-  autoRecognizeStateBadge.textContent = autoRecognizeEnabled ? "已开启" : "已关闭";
-  autoRecognizeDesc.textContent = autoRecognizeEnabled
-    ? "已按考场规则开启自动识别，关闭后可随时切回纯手动模式"
-    : "切页、切标签或浏览其他网站不会自动触发，仍可手动识题";
   autoRulesNotice.hidden = autoRecognizeEnabled;
   autoRuleClickRow.classList.toggle("dimmed", !autoRecognizeEnabled);
   autoRuleScrollRow.classList.toggle("dimmed", !autoRecognizeEnabled);
 }
 
-// === 卡片尺寸持久化与边缘/角落拖拽调整 ===
-const POPUP_SIZE_KEY = "lucidPopupSizeV1";
+// === 卡片尺寸持久化与边缘/角落拖拽调整（默认 392px 宽，对齐 02-Design 7.1）===
+const POPUP_SIZE_KEY = "lucidPopupSizeV2";
 const POPUP_SIZE_DEFAULTS = {
-  defaultWidth: 416,
-  defaultHeight: 580,
+  defaultWidth: 392,
+  defaultHeight: 594,
   minWidth: 360,
-  minHeight: 380,
+  minHeight: 420,
   browserMaxWidth: 800,
   browserMaxHeight: 600
 };
@@ -409,16 +530,11 @@ function initPopupResize() {
 
 initPopupResize();
 
-// 页签导航
-document.querySelectorAll(".tab-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    const tab = btn.dataset.tab;
-    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
-    document.querySelectorAll(".tab-pane").forEach((p) => p.classList.toggle("active", p.id === `tab_${tab}`));
-    if (popupBody) popupBody.scrollTop = 0;
-    document.body.scrollTop = 0;
-    document.documentElement.scrollTop = 0;
-  });
+// 历史快捷展开跳转
+jumpHistoryBtn?.addEventListener("click", () => {
+  if (!accHistory) return;
+  accHistory.open = true;
+  accHistory.scrollIntoView({ behavior: "smooth", block: "start" });
 });
 
 // 自动识别总开关
@@ -553,7 +669,23 @@ function renderExamControls({ syncBookmarks = true } = {}) {
   backupBox.style.display = backupEnabledToggle.checked ? "block" : "none";
   const backupRoute = routeFor(collectApiConfig(), true);
   const hasBackup = backupEnabledToggle.checked && !routeError(backupRoute, catalogFor("backup", backupRoute.endpoint));
-  setHealthLight(hBakDot, hBakTxt, hasBackup ? "ok" : "", hasBackup ? "备线就绪" : "备线 未开");
+  setHealthLight(hBakDot, hBakTxt, hasBackup ? "ok" : "", hasBackup ? "备线就绪" : "备线");
+
+  if (accChannelsBadge) {
+    const chLabels = { badge: "B", page: "C", bookmark: "D" };
+    const chList = resultOutput.displayInExtension
+      ? resultOutput.displayChannels.map(c => chLabels[c]).filter(Boolean)
+      : [];
+    if (resultOutput.pushToPhone) chList.push("手机");
+    accChannelsBadge.textContent = chList.length ? chList.join("+") : "已关";
+  }
+  if (accModelsBadge) {
+    const m = modelInput.value.trim();
+    accModelsBadge.textContent = m ? m.slice(0, 18) : "未配置";
+  }
+  if (accSyllabusBadge) {
+    accSyllabusBadge.textContent = currentSyllabus === "general" ? "通用" : currentSyllabus === "custom" ? "自定义" : "前端";
+  }
 }
 
 function renderModelOptions(target = "primary") {
@@ -598,6 +730,8 @@ async function loadAllSettings() {
     "backupModelCatalog",
     ...outputKeys,
     "autoRecognizeEnabled",
+    "solveMode",
+    "uiThemeMode",
     "displayMode",
     "questionLayout",
     "stealthTheme",
@@ -633,6 +767,8 @@ async function loadAllSettings() {
   Object.values(modelFields).forEach(fields => fields.syncOrigin());
 
   autoRecognizeEnabled = data.autoRecognizeEnabled === true;
+  currentSolveMode = SOLVE_MODE_META[data.solveMode] ? data.solveMode : "hybrid";
+  applyUiTheme(data.uiThemeMode || "system");
   resultOutput = readResultOutput(data);
   webhookUrlInput.value = data.webhookUrl || phoneUrl;
 
@@ -669,12 +805,17 @@ async function loadAllSettings() {
   renderModelOptions();
   renderModelOptions("backup");
 
+  renderSolveModeControls();
   renderAutoRecognizeControls();
   updateResolvedHint();
   renderTierPills();
   renderExamControls();
   renderShortcutButtons();
   renderHistory(data.solveHistory);
+  if (!latestResult && Array.isArray(data.solveHistory) && data.solveHistory.length > 0) {
+    latestResult = data.solveHistory[0];
+    renderLatestResult();
+  }
 }
 
 // === 考前一键体检 ===
@@ -963,12 +1104,139 @@ testBackupBtn.addEventListener("click", async () => {
   });
 });
 
-function renderLatestResult() {
-  latestResultBox.hidden = !resultOutput.displayInExtension;
-  const answer = latestResult?.answer;
-  latestResultText.textContent = resultOutput.displayInExtension ? (answer || "等待识题") : "";
-  latestResultText.classList.toggle("is-idle", !answer);
+function formatShortTime(ts) {
+  if (!ts) return "";
+  const d = new Date(ts);
+  if (!Number.isFinite(d.getTime())) return "";
+  return d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
 }
+
+function formatMappedBarText(mappedOptions, reordered) {
+  if (!Array.isArray(mappedOptions) || !mappedOptions.length) return "";
+  const items = mappedOptions.map(opt => {
+    const txt = String(opt?.text || "").replace(/\s+/g, " ").trim().slice(0, 26);
+    const orig = opt?.bankLetter && opt.bankLetter !== opt.pageLetter ? `（原题库 ${opt.bankLetter}）` : "";
+    return `选 ${opt.pageLetter}「${txt}」${orig}`;
+  });
+  return reordered
+    ? `⇄ 已重映射：${items.join("；")}`
+    : `选项核对：${items.join("；")}`;
+}
+
+function renderLatestResult() {
+  if (!latestResultBox) return;
+  const r = latestResult && typeof latestResult === "object" ? latestResult : null;
+  const hasAnswer = Boolean(r && typeof r.answer === "string" && r.answer.trim());
+  const isMiss = r?.source === "miss";
+
+  if (!r || (!hasAnswer && !isMiss)) {
+    if (latestQtypeBadge) latestQtypeBadge.textContent = "就绪";
+    if (latestSourceBadge) {
+      latestSourceBadge.textContent = "等待识题";
+      latestSourceBadge.className = "badge badge-idle";
+    }
+    if (latestTimeMeta) latestTimeMeta.textContent = "";
+    if (copyLatestBtn) copyLatestBtn.hidden = true;
+    latestResultText.textContent = "按快捷键或点下方「立即识题」开始";
+    latestResultText.className = "result-answer is-idle";
+    if (latestMapBar) latestMapBar.hidden = true;
+    if (latestMissBar) latestMissBar.hidden = true;
+    if (fallbackModelBtn) fallbackModelBtn.hidden = true;
+    if (latestDetailsFold) latestDetailsFold.hidden = true;
+    return;
+  }
+
+  const src = r.source || (String(r.model || "").includes("题库+") ? "hybrid" : String(r.model || "").includes("题库") ? "bank" : "model");
+  if (latestQtypeBadge) {
+    latestQtypeBadge.textContent = r.qtype || (isMiss ? "仅题库" : "识题结果");
+  }
+  if (latestSourceBadge) {
+    if (src === "bank") {
+      latestSourceBadge.textContent = "本地题库 · 0 Token";
+      latestSourceBadge.className = "badge badge-bank";
+    } else if (src === "hybrid") {
+      latestSourceBadge.textContent = `混合 · ${r.model || "题库+模型"}`;
+      latestSourceBadge.className = "badge badge-hybrid";
+    } else if (src === "miss") {
+      latestSourceBadge.textContent = "仅题库未命中 · 0 Token";
+      latestSourceBadge.className = "badge badge-miss";
+    } else {
+      const mLabel = r.model ? `${r.model.slice(0, 20)}` : "视觉模型";
+      latestSourceBadge.textContent = r.fromDesktop ? `桌面同步 · ${mLabel}` : mLabel;
+      latestSourceBadge.className = "badge badge-model";
+    }
+  }
+
+  if (latestTimeMeta) {
+    const parts = [formatShortTime(r.timestamp)];
+    if (r.latencyMs > 0) parts.push(`${r.latencyMs}ms`);
+    latestTimeMeta.textContent = parts.filter(Boolean).join(" · ");
+  }
+  if (copyLatestBtn) copyLatestBtn.hidden = !hasAnswer;
+
+  const ansStr = hasAnswer ? r.answer.trim() : "仅题库模式未命中";
+  latestResultText.textContent = ansStr;
+  latestResultText.className = `result-answer${ansStr.length > 14 ? " is-compact" : ""}`;
+
+  // 换序核对条（命中题库且换序或携带 mappedOptions 时透明展示）
+  const mapText = (r.reordered || (src === "bank" && Array.isArray(r.mappedOptions) && r.mappedOptions.length > 0))
+    ? formatMappedBarText(r.mappedOptions, Boolean(r.reordered))
+    : "";
+  if (latestMapBar) {
+    latestMapBar.textContent = mapText;
+    latestMapBar.hidden = !mapText;
+  }
+
+  // 未命中诊断与改用大模型兜底按钮
+  if (latestMissBar) {
+    if (isMiss) {
+      latestMissBar.textContent = `本地/同步题库未命中 · 原因：${r.missDetail || "题库未收录此题"}`;
+      latestMissBar.className = "miss-diag-bar is-miss";
+      latestMissBar.hidden = false;
+    } else if (r.missDetail && (src === "model" || src === "hybrid")) {
+      latestMissBar.textContent = `题库未命中（${r.missDetail}）→ 已由 ${r.model || "大模型"} 补答`;
+      latestMissBar.className = "miss-diag-bar";
+      latestMissBar.hidden = false;
+    } else {
+      latestMissBar.hidden = true;
+    }
+  }
+  if (fallbackModelBtn) {
+    fallbackModelBtn.hidden = !isMiss;
+  }
+
+  const reasonStr = String(r.reason || "").trim();
+  const questionStr = String(r.question || r.questionText || "").trim();
+  if (latestReasonWrap && latestReasonText) {
+    latestReasonText.textContent = reasonStr;
+    latestReasonWrap.hidden = !reasonStr;
+  }
+  if (latestQuestionWrap && latestQuestionText) {
+    latestQuestionText.textContent = questionStr;
+    latestQuestionWrap.hidden = !questionStr;
+  }
+  if (latestDetailsFold) {
+    latestDetailsFold.hidden = !reasonStr && !questionStr;
+  }
+}
+
+copyLatestBtn?.addEventListener("click", () => {
+  const ans = String(latestResult?.answer || "").trim();
+  if (!ans) return;
+  navigator.clipboard?.writeText(ans).then(() => {
+    const orig = copyLatestBtn.textContent;
+    copyLatestBtn.textContent = "已复制 ✓";
+    setTimeout(() => { copyLatestBtn.textContent = orig; }, 1400);
+  }).catch(() => setStatus("复制失败，请手动选中复制。", "warn"));
+});
+
+fallbackModelBtn?.addEventListener("click", () => {
+  chrome.runtime.sendMessage({ action: "SOLVE_WITH_MODEL_FALLBACK" }, (res) => {
+    const runtimeErr = chrome.runtime.lastError;
+    if (!runtimeErr && res?.success) window.close();
+    else setStatus(runtimeErr?.message || res?.error || "请先切换到考试或刷题网页。", "err");
+  });
+});
 
 async function updateResultOutput(patch, { silentStatus = false } = {}) {
   const seq = ++outputSyncSeq;
@@ -1716,7 +1984,24 @@ function renderHistory(records) {
 }
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && changes.solveHistory) renderHistory(changes.solveHistory.newValue);
+  if (area === "local" && changes.solveHistory) {
+    renderHistory(changes.solveHistory.newValue);
+    const first = Array.isArray(changes.solveHistory.newValue) ? changes.solveHistory.newValue[0] : null;
+    if (first && (!latestResult || (first.timestamp || 0) >= (latestResult.timestamp || 0))) {
+      latestResult = first;
+      renderLatestResult();
+    }
+  }
+  if (area === "local" && changes.solveMode) {
+    currentSolveMode = SOLVE_MODE_META[changes.solveMode.newValue] ? changes.solveMode.newValue : "hybrid";
+    renderSolveModeControls();
+  }
+  if (area === "local" && changes.uiThemeMode) {
+    applyUiTheme(changes.uiThemeMode.newValue || "system");
+  }
+  if (area === "local" && changes.questionBankRevision) {
+    void refreshLocalBankStats();
+  }
   if (area === "local" && changes.autoRecognizeEnabled) {
     autoRecognizeEnabled = changes.autoRecognizeEnabled.newValue === true;
     renderAutoRecognizeControls();
@@ -1846,7 +2131,6 @@ if (chrome.bookmarks) {
   chrome.bookmarks.onMoved?.addListener(scheduleBookmarkSync);
 }
 const desktopBridgeDot = document.getElementById("desktopBridgeDot");
-const desktopBridgeText = document.getElementById("desktopBridgeText");
 const desktopPairToggleBtn = document.getElementById("desktopPairToggleBtn");
 const desktopReconnectBtn = document.getElementById("desktopReconnectBtn");
 const desktopPairBox = document.getElementById("desktopPairBox");
@@ -1855,39 +2139,86 @@ const desktopPairSubmitBtn = document.getElementById("desktopPairSubmitBtn");
 const desktopKeyManagedHint = document.getElementById("desktopKeyManagedHint");
 let lastDesktopBridgeState = null;
 
+function flashSyncFeedback(text) {
+  if (!syncFeedbackText) return;
+  syncFeedbackText.textContent = text;
+  syncFeedbackText.hidden = !text;
+  if (syncFeedbackTimer) clearTimeout(syncFeedbackTimer);
+  if (text) {
+    syncFeedbackTimer = setTimeout(() => {
+      syncFeedbackTimer = null;
+      syncFeedbackText.hidden = true;
+    }, 6000);
+  }
+}
+
 function renderDesktopBridgeStatus(bridge) {
-  if (!desktopBridgeDot || !desktopBridgeText) return;
   const st = bridge && typeof bridge === "object" ? bridge : { status: "disconnected" };
   lastDesktopBridgeState = st;
-  desktopBridgeDot.className = "h-dot";
-  const modeLabel = st.syncMode === "full_offline" ? "完整离线" : "桌面代理";
-  const verTag = st.configVersion ? ` · v${st.configVersion}` : "";
 
-  if (st.status === "connected") {
-    desktopBridgeDot.classList.add("ok");
-    const extra = st.primarySummary ? ` · ${st.primarySummary}` : "";
-    desktopBridgeText.textContent = `已连知微桌面端 · ${modeLabel}${verTag}${extra}`;
-    if (desktopPairBox) desktopPairBox.hidden = true;
-    if (desktopKeyManagedHint) {
-      desktopKeyManagedHint.hidden = st.syncMode !== "desktop_proxy";
+  const isConnected = st.status === "connected";
+  const isRevoked = st.status === "revoked";
+  const isPairing = st.status === "pairing";
+  const isFullOffline = st.syncMode === "full_offline";
+
+  if (desktopBridgeDot) {
+    desktopBridgeDot.className = `h-dot ${isConnected ? "ok" : isRevoked ? "err" : isPairing ? "warn" : ""}`;
+  }
+  if (desktopBridgeCapsule) {
+    desktopBridgeCapsule.classList.toggle("is-connected", isConnected);
+    desktopBridgeCapsule.classList.toggle("is-revoked", isRevoked);
+  }
+  if (desktopBridgeCapsuleText) {
+    desktopBridgeCapsuleText.textContent = isConnected
+      ? "已连桌面"
+      : isRevoked
+      ? "已吊销"
+      : isPairing
+      ? "配对中"
+      : "桌面离线";
+  }
+
+  const bankCnt = Math.max(localBankStats.bankCount, Number(st.syncedBankCount || st.enabledBankCount) || 0);
+  const qCnt = Math.max(localBankStats.questionCount, Number(st.syncedQuestionCount || st.totalEnabledQuestions) || 0);
+  const bankLabel = bankCnt > 0 ? `${bankCnt}库(${qCnt.toLocaleString("zh-CN")}题)` : "0库";
+  const phoneLabel = st.receiverRunning
+    ? (st.receiverOnlineClients > 0 ? `手机在线(${st.receiverOnlineClients})` : "手机待扫")
+    : "手机未启";
+
+  if (syncSummaryPrimary) {
+    if (isConnected) {
+      const modelShort = st.primarySummary || modelInput.value.trim() || "未设模型";
+      syncSummaryPrimary.textContent = `${modelShort} · ${bankLabel} · ${phoneLabel}`;
+    } else if (isRevoked) {
+      syncSummaryPrimary.textContent = `桌面授权已吊销 · 本地 ${bankLabel}`;
+    } else {
+      const localModel = modelInput.value.trim();
+      const offlineTag = isFullOffline && apiKeyInput.value.trim() ? "离线独立可用" : "离线模式";
+      syncSummaryPrimary.textContent = `${offlineTag}${localModel ? ` · ${localModel}` : ""} · ${bankLabel}`;
     }
-    if (st.syncMode === "desktop_proxy" && apiKeyInput && !apiKeyInput.value) {
-      apiKeyInput.placeholder = "由知微桌面端系统钥匙串安全托管（无需填写）";
+  }
+
+  if (syncSummaryMode) {
+    if (isConnected) {
+      syncSummaryMode.textContent = isFullOffline
+        ? `模式：完整离线 (含Key · v${st.configVersion || 1})`
+        : `模式：安全代理 (零Key · v${st.configVersion || 1})`;
+    } else {
+      syncSummaryMode.textContent = isFullOffline && apiKeyInput.value.trim()
+        ? "桌面离线 · 已缓存离线 Key"
+        : "未连桌面 · 点「配对码」或启动桌面端";
     }
-  } else if (st.status === "revoked") {
-    desktopBridgeDot.classList.add("err");
-    desktopBridgeText.textContent = "桌面授权已吊销 · 请重新配对";
-    if (desktopKeyManagedHint) desktopKeyManagedHint.hidden = true;
-  } else if (st.status === "pairing") {
-    desktopBridgeDot.classList.add("warn");
-    desktopBridgeText.textContent = "正在与知微桌面端握手配对...";
-  } else {
-    desktopBridgeDot.classList.add("warn");
-    desktopBridgeText.textContent = st.lastError || "未连知微桌面端（独立运行中）";
-    if (desktopKeyManagedHint) desktopKeyManagedHint.hidden = true;
-    if (apiKeyInput && !apiKeyInput.value) {
-      apiKeyInput.placeholder = "sk-...";
-    }
+  }
+
+  if (desktopPairToggleBtn) desktopPairToggleBtn.hidden = isConnected;
+  if (desktopPairBox && isConnected) desktopPairBox.hidden = true;
+  if (desktopKeyManagedHint) {
+    desktopKeyManagedHint.hidden = !(isConnected && !isFullOffline);
+  }
+  if (apiKeyInput && !apiKeyInput.value) {
+    apiKeyInput.placeholder = isConnected && !isFullOffline
+      ? "由知微桌面端系统钥匙串安全托管（无需填写）"
+      : "sk-...";
   }
 }
 
@@ -1898,10 +2229,45 @@ async function refreshDesktopBridgeStatus() {
   } catch (_) {}
 }
 
+desktopBridgeCapsule?.addEventListener("click", () => {
+  if (lastDesktopBridgeState?.status === "connected") {
+    fullSyncBtn?.click();
+  } else if (desktopPairBox) {
+    desktopPairBox.hidden = !desktopPairBox.hidden;
+    if (!desktopPairBox.hidden) desktopPairInput?.focus();
+  }
+});
+
 desktopPairToggleBtn?.addEventListener("click", () => {
   if (!desktopPairBox) return;
   desktopPairBox.hidden = !desktopPairBox.hidden;
   if (!desktopPairBox.hidden) desktopPairInput?.focus();
+});
+
+fullSyncBtn?.addEventListener("click", async () => {
+  if (fullSyncBtn.disabled) return;
+  fullSyncBtn.disabled = true;
+  fullSyncBtn.textContent = "同步中…";
+  setStatus("正在一键全量同步桌面模型、路由、APK 状态、题库与解析…", "info");
+  try {
+    const res = await chrome.runtime.sendMessage({ action: "DESKTOP_BRIDGE_FULL_SYNC" });
+    if (res?.state) renderDesktopBridgeStatus(res.state);
+    if (res?.ok) {
+      await Promise.all([loadAllSettings(), refreshLocalBankStats()]);
+      const summaryTxt = `已同步 ${res.bankCount || 0} 库 / ${(res.questionCount || 0).toLocaleString("zh-CN")} 题 · 刚刚`;
+      flashSyncFeedback(summaryTxt);
+      setStatus(`全量同步完成：${summaryTxt}${res.historyCount ? `，同步历史 ${res.historyCount} 条` : ""}。`, "ok");
+    } else {
+      if (desktopPairBox && res?.error?.includes("配对码")) {
+        desktopPairBox.hidden = false;
+        desktopPairInput?.focus();
+      }
+      setStatus(res?.error || "未检测到知微桌面端，请确认桌面端已启动。", "warn");
+    }
+  } finally {
+    fullSyncBtn.disabled = false;
+    fullSyncBtn.textContent = "↻ 全量同步";
+  }
 });
 
 desktopReconnectBtn?.addEventListener("click", async () => {
@@ -1912,14 +2278,14 @@ desktopReconnectBtn?.addEventListener("click", async () => {
     const res = await chrome.runtime.sendMessage({ action: "DESKTOP_BRIDGE_RECONNECT" });
     if (res?.state) renderDesktopBridgeStatus(res.state);
     if (res?.ok) {
-      await loadAllSettings();
+      await Promise.all([loadAllSettings(), refreshLocalBankStats()]);
       setStatus("已连接知微桌面端并完成配置同步。", "ok");
     } else {
       setStatus(res?.error || "未检测到知微桌面端。", "warn");
     }
   } finally {
     desktopReconnectBtn.disabled = false;
-    desktopReconnectBtn.textContent = "重连";
+    desktopReconnectBtn.textContent = "重连桌面";
   }
 });
 
@@ -1940,8 +2306,9 @@ desktopPairSubmitBtn?.addEventListener("click", async () => {
     if (res?.ok) {
       if (desktopPairInput) desktopPairInput.value = "";
       if (desktopPairBox) desktopPairBox.hidden = true;
-      await loadAllSettings();
-      setStatus("配对成功！已同步知微桌面端配置。", "ok");
+      await Promise.all([loadAllSettings(), refreshLocalBankStats()]);
+      flashSyncFeedback("配对并同步完成 · 刚刚");
+      setStatus("配对成功！已同步知微桌面端模型、题库与解析。", "ok");
     } else {
       setStatus(res?.error || "配对失败，请检查配对码是否有效或已过期。", "err");
     }
@@ -1952,4 +2319,5 @@ desktopPairSubmitBtn?.addEventListener("click", async () => {
 });
 
 void loadAllSettings().catch(() => setStatus("读取扩展设置失败，请重新打开。", "err"));
+void refreshLocalBankStats();
 void refreshDesktopBridgeStatus();

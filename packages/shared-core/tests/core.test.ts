@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import test from "node:test";
 import {
   buildQuestionBankIndex,
@@ -10,14 +11,17 @@ import {
   matchSingleQuestion,
   mergeMultiQuestionAnswers,
   normalizeUsage,
-  parseAnswerSummary
+  parseAnswerSummary,
+  stripLeadingOptionLabel
 } from "../src/index.ts";
 
+const require = createRequire(import.meta.url);
+const extMatcher = require("../../../apps/extension/question-bank-matcher.js");
 const golden = JSON.parse(readFileSync(new URL("./golden-matcher.json", import.meta.url), "utf8"));
 
 test("Golden Test: 本地题库匹配、换序重映射、冲突与 OCR 安全红线", () => {
   const index = buildQuestionBankIndex(golden.banks);
-  assert.equal(index.total, 5, "停用题库不应计入索引");
+  assert.equal(index.total, 6, "停用题库不应计入索引");
 
   for (const tc of golden.cases) {
     const res = matchSingleQuestion(index, tc.pageQuestion, tc.options);
@@ -29,6 +33,41 @@ test("Golden Test: 本地题库匹配、换序重映射、冲突与 OCR 安全�
       assert.equal(res.mapped?.reordered, tc.expectReordered, `换序标记失败: ${tc.name}`);
     }
   }
+
+  // 验证前导字母剥离安全保护英文冠词与代码属性
+  assert.equal(stripLeadingOptionLabel("A. localStorage"), "localStorage");
+  assert.equal(stripLeadingOptionLabel("A variable declaration"), "A variable declaration");
+  assert.equal(stripLeadingOptionLabel("a.b"), "a.b");
+});
+
+test("浏览器插件 question-bank-matcher.js 与共享核心 Golden Suite 100% 对齐及核对条", () => {
+  const extIndex = extMatcher.buildQuestionBankIndex(golden.banks);
+  assert.equal(extIndex.total, 6, "插件匹配器也必须跳过停用题库");
+
+  for (const tc of golden.cases) {
+    const res = extMatcher.matchSingleQuestion(extIndex, tc.pageQuestion, tc.options);
+    assert.equal(res.status, tc.expectStatus, `插件匹配器用例失败: ${tc.name}`);
+    if (tc.expectLetters) {
+      assert.equal(res.mapped?.letters, tc.expectLetters, `插件字母映射失败: ${tc.name}`);
+    }
+    if (typeof tc.expectReordered === "boolean") {
+      assert.equal(res.mapped?.reordered, tc.expectReordered, `插件换序标记失败: ${tc.name}`);
+    }
+  }
+
+  // 验证换序核对明细 mappedOptions 与诊断文案
+  const gridCase = golden.cases.find((c: { name: string }) => c.name.includes("{C,A,D,B}"));
+  const hit = extMatcher.matchSingleQuestion(extIndex, gridCase.pageQuestion, { ocrTolerance: true });
+  assert.equal(hit.status, "hit");
+  assert.deepEqual(hit.mapped.mappedOptions, [
+    { pageLetter: "C", bankLetter: "A", text: "等价于 flex: 1 1 0%" }
+  ]);
+  const line = extMatcher.formatMappedOptionsLine(hit.mapped.mappedOptions, true);
+  assert.match(line, /已重映射.*选 C「等价于 flex: 1 1 0%」（原题库 A）/);
+
+  const missDiag = extMatcher.describeMissReason("stem_not_found");
+  assert.equal(missDiag.code, "stem_not_found");
+  assert.match(missDiag.detail, /未收录/);
 });
 
 test("同屏多题部分命中合并：命中题强采题库，未命中题由模型补齐", () => {
