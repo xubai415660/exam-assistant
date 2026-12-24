@@ -25,19 +25,21 @@ exam-assistant/
 ├── assets/
 │   └── brand/                         # 统一品牌 Logo 母版与多端图标资产（桌面 / Android / 单色标）
 ├── scripts/
-│   ├── sync-bundle-assets.mjs         # 将 apps/extension/ 与最新 APK 同步进 desktop resources/
-│   └── pack-extension.mjs             # 打包扩展 ZIP 至 releases/
-├── fixtures/
-│   └── question-banks/                # 开发与测试用示例 .xlsx 题库
+│   ├── sync-bundle-assets.mjs         # 将 apps/extension/、android/web 与 APK 同步进 desktop resources/
+│   ├── pack-extension.mjs             # 打包扩展 ZIP 至 releases/
+│   └── repack-android-apk.mjs         # 重打包签名新版 Android APK
 ├── releases/
 │   ├── chrome-extension-v2.5.zip      # 浏览器扩展 2.5 发布包
 │   └── exam-assistant-v2.5-android-debug.apk  # Android 接收端 2.5 APK
-├── legacy/
-│   └── anti-record-receiver/          # 【只读归档】旧版 Python/Swift 终端接收脚本
 ├── prompt/
+│   ├── 00-文档索引与AI阅读导航.md      # 文档总目录与按任务 AI 阅读路由
 │   ├── 01-PRD-需求文档.md              # 产品需求与验收口径（v1.1）
 │   ├── 02-Design-设计文档.md           # 交互、视觉与 Design Token（v1.1）
-│   └── 03-Tech-开发文档.md             # 技术架构、Schema、IPC 与里程碑（v1.1）
+│   ├── 03-Tech-开发文档.md             # 技术架构、Schema、IPC 与里程碑（v1.1）
+│   ├── 04-功能台账与迭代变更记录.md     # 全量功能状态台账与版本 Changelog
+│   ├── 05-验收测试清单与缺陷追踪.md     # 活跃缺陷根因与发版前验收门禁
+│   ├── 06-产品决策记录-ADR.md          # 重大产品与架构决策记录
+│   └── 07-需求评审与发版SOP.md         # 需求接入、AI 协作与发版流程
 ├── AGENTS.md                          # 协作规则、分支策略与安全红线
 ├── package.json
 ├── pnpm-workspace.yaml
@@ -48,9 +50,14 @@ exam-assistant/
 
 ## 设计文档与协作规范
 
+- AI 阅读总导航：[prompt/00-文档索引与AI阅读导航.md](prompt/00-文档索引与AI阅读导航.md)
 - 产品需求文档（PRD）：[prompt/01-PRD-需求文档.md](prompt/01-PRD-需求文档.md)
 - 交互与视觉设计文档：[prompt/02-Design-设计文档.md](prompt/02-Design-设计文档.md)
 - 技术架构与开发文档：[prompt/03-Tech-开发文档.md](prompt/03-Tech-开发文档.md)
+- 功能台账与迭代变更记录：[prompt/04-功能台账与迭代变更记录.md](prompt/04-功能台账与迭代变更记录.md)
+- 验收测试清单与缺陷追踪：[prompt/05-验收测试清单与缺陷追踪.md](prompt/05-验收测试清单与缺陷追踪.md)
+- 产品与架构决策记录（ADR）：[prompt/06-产品决策记录-ADR.md](prompt/06-产品决策记录-ADR.md)
+- 需求评审与发版 SOP：[prompt/07-需求评审与发版SOP.md](prompt/07-需求评审与发版SOP.md)
 - 仓库与 AI Agent 协作规范：[AGENTS.md](AGENTS.md)
 
 **分支策略**：
@@ -110,7 +117,7 @@ pnpm install
 
 ### 题库导入与复习
 
-1. 点击扩展弹窗顶部的「题库」，在新标签页点击「导入 Excel」，选择电脑上的 `.xlsx` 文件（示例题库见 [`fixtures/question-banks/`](fixtures/question-banks/)）。
+1. 点击扩展弹窗顶部的「题库」，在新标签页点击「导入 Excel」，选择电脑上的 `.xlsx` 文件（也可以在桌面端题库中心一键生成标准模板）。
 2. 第一条非空行应包含「序号、题型、题目、选项A、选项B、选项C、选项D、答案」。列顺序、工作表名和文件名可以调整。题型填写「单选题」「多选题」或「判断题」。判断题既支持选项 A/B 填「对/错」且答案填 `A`/`B`，也支持选项 A–D 全部留空且答案直接填「正确/错误」。答案填写选项字母如 `A`、`ABC`、`ABCD` 或判断题「正确/错误」。
 3. 核对预览中的题库名称、题型数量和校验详情后点击「确认导入」。若有异常，可根据工作表、行号和字段修正原文件，或选择「仅导入有效题目」。重复导入相同内容会保留原题库；选中指定题库后可通过「删除所选题库」清理。导入或删除会自动刷新匹配索引并清空各标签页旧识题缓存。
 4. 识题时默认优先检索本地题库：严格核对题型、题干与选项内容（保留否定词与数字），选项换序自动重映射字母，判断题按页面实际选项映射而不默认 `A=正确`；同屏多题支持逐题匹配并按题号合并（部分命中时仅未命中题回退模型，命中题强制采用题库答案）；未命中、不确定或多题库冲突时自动回退模型作答。
@@ -128,23 +135,14 @@ pnpm install
 
 ## 安卓 APK 接收端与小米手环推送
 
-> 桌面端完成 **M6** 后将内置免终端 `18765` HTTP/SSE 服务（打开客户端即生成高清配对二维码，**100% 兼容既有 [exam-assistant-v2.5-android-debug.apk](releases/exam-assistant-v2.5-android-debug.apk)**）。在 M6 上线前的过渡期，仍可按以下步骤使用归档目录 [`legacy/anti-record-receiver/`](legacy/anti-record-receiver/) 中的旧版脚本。
+> 桌面端已原生内置免终端 `18765` HTTP/SSE 接收服务、高清矢量二维码与 Rust MiPush 模块，**无需 Python 或命令行终端**，100% 兼容既有 [exam-assistant-v2.5-android-debug.apk](releases/exam-assistant-v2.5-android-debug.apk)（旧版终端脚本已从工作区移除，历史存档保留在 Git 提交记录中）。
 
-### 手机配对与接收（旧版脚本过渡方式）
+### 手机免终端扫码配对
 
-1. 在运行 Chrome 的电脑上准备 Python 3.9 或更新版本。Mac 双击 `legacy/anti-record-receiver/启动手机接收端.command`，Windows 双击 `legacy/anti-record-receiver/start-receiver-windows.cmd`。
-2. 在 Android 安装 [2.5 APK](releases/exam-assistant-v2.5-android-debug.apk)（与旧版使用同一调试签名证书，可直接覆盖安装并保留原配对与通知设置）。从 App 的「设置 → 连接电脑」扫码或粘贴终端中的配对 JSON。手机或电脑浏览器打开配对链接也可使用内置自适应 Web App。
-3. 在 Chrome 扩展打开「手机 App 推送」，保留地址 `http://127.0.0.1:18765/answer`，点击「测试推送」查看结果。
-
-如需跨网络配对，可在电脑安装 `cloudflared` 并加入 `PATH`，接收端启动后会打印公网配对地址（Quick Tunnel 域名重启后会变化，届时需重新扫码）。设置 `RECEIVER_NO_TUNNEL=1` 仅用局域网；若网络限制 UDP 7844，可设置 `RECEIVER_TUNNEL_PROTOCOL=http2` 改用 TCP 7844。配对链接含访问口令，请仅发给需要访问的设备。
-
-本仓库当前仅提供 Android APK 成品（[`apps/android/`](apps/android/) 为源码预留位）。重新构建 Android、iOS 或 PWA 需要另外取得完整手机端源码。
-
-### 旧版 Mac 原生防录屏窗（macOS，桌面端就绪前备用）
-
-1. **自动拉起**：双击运行一次 `legacy/anti-record-receiver/安装Mac原生窗自动拉起.command`（将运行时安装至 `~/Library/Application Support/ExamAssistantMacWindow/` 并写入 Chromium Native Messaging 配置），在扩展管理页重新加载后即可由扩展自动启停。
-2. **手动启动**：也可直接双击 `legacy/anti-record-receiver/启动Mac原生窗.command`。
-3. 仅监听本机回环 `http://127.0.0.1:18766`（`/answer`、`/status`、`/window`、`/quit`、`/health`），校验 Host 与扩展 Origin，采用 `NSPanel` 非激活置顶与 `NSWindow.sharingType = .none` 防录屏保护。
+1. 启动桌面端「知微 · Lucid」，打开侧栏「**多端协同**」（或点击顶栏状态胶囊 / 系统托盘菜单「显示安卓配对二维码」）。
+2. 在 Android 安装 [2.5 APK](releases/exam-assistant-v2.5-android-debug.apk)（或在同局域网直接扫描桌面端切换出的「扫码下载 APK」二维码安装）。
+3. 从 App「设置 → 连接电脑」扫描桌面端二维码即可直连；也可直接在手机浏览器打开配对链接使用内置的 [`apps/android/web/`](apps/android/web/) 自适应网页端。
+4. 如需跨网络访问，在桌面端「多端协同 → 高级生态配置」一键开启公网穿透（静默托管 `cloudflared`，无需手动开终端）；配对链接含访问口令，支持随时在桌面端一键重置口令踢出旧设备。
 
 ### 安卓原生通知
 
@@ -152,29 +150,11 @@ pnpm install
 
 ### 小米 14 系统通知与手环 9 Pro（MiPush）
 
-1. 在[小米推送运营平台](https://dev.mi.com/xiaomihyperos/documentation/detail?pId=1542)创建 Android 应用 `com.examassistant.receiver` 并按需配置通知类别（`MIPUSH_CHANNEL_ID`）与模板（`MIPUSH_TEMPLATE_ID`，模板正文使用变量 `result`）。详见[小米消息限制](https://dev.mi.com/xiaomihyperos/documentation/detail?pId=1656)与[模板接入说明](https://dev.mi.com/xiaomihyperos/documentation/detail?pId=2314)。
+1. 在[小米推送运营平台](https://dev.mi.com/xiaomihyperos/documentation/detail?pId=1542)创建 Android 应用 `com.examassistant.receiver` 并按需配置通知类别（`Channel ID`）与模板（`Template ID`，模板正文使用变量 `result`）。详见[小米消息限制](https://dev.mi.com/xiaomihyperos/documentation/detail?pId=1656)与[模板接入说明](https://dev.mi.com/xiaomihyperos/documentation/detail?pId=2314)。
 2. 在小米 14 安装 [2.5 APK](releases/exam-assistant-v2.5-android-debug.apk)，进入「设置」→「安卓后台与系统通知」→「小米系统通知」，填写 AppID、AppKey，点击「注册通知」并授权通知后点击「复制 RegID」。
-3. 在运行旧版电脑接收端的当前终端会话设置环境变量（严禁将 `AppSecret` 写入仓库、APK 或聊天）：
-
-   ```zsh
-   # macOS zsh
-   read -rs 'MIPUSH_APP_SECRET?AppSecret: '; echo
-   read -rs 'MIPUSH_REG_ID?RegID: '; echo
-   export MIPUSH_APP_SECRET MIPUSH_REG_ID
-   bash legacy/anti-record-receiver/启动手机接收端.command
-   ```
-
-   ```powershell
-   # Windows PowerShell
-   $env:MIPUSH_APP_SECRET = (Get-Credential -UserName 'MiPush' -Message '输入 AppSecret').GetNetworkCredential().Password
-   $env:MIPUSH_REG_ID = Read-Host '输入 RegID'
-   .\legacy\anti-record-receiver\start-receiver-windows.cmd
-   ```
-
+3. 在桌面端「多端协同 → 高级生态配置 → 小米系统通知（MiPush）」表单中填入 `AppSecret`（加密存入系统钥匙串，不落明文文件）与 `RegID`（按需填 `Channel ID` / `Template ID`）并保存。
 4. 在手机系统设置允许「考题实时接收」发通知和锁屏通知；在「小米运动健康」→「设备」→「小米手环 9 Pro」→「消息通知」授权读取通知并勾选「考题实时接收」。
-5. 在扩展点击「测试推送」，手机系统通知与手环应显示 `C · 测试编号`（系统通知正文最多 64 字符）；终端出现 `result=accepted` 表示小米平台已受理。
-
-> 桌面端 **M6** 完成后，MiPush 的 `AppSecret` 将改为在桌面界面填写并加密存入系统钥匙串，无需再在终端手动导出环境变量。
+5. 在桌面端或扩展点击「测试推送」，手机系统通知与手环应显示 `C · 测试编号`（系统通知正文最多 64 字符）。
 
 ---
 
