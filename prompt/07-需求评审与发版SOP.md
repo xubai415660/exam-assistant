@@ -72,10 +72,10 @@ cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets
 ### 4.1 写作/更新前必做事实核对
 1. **三态严格区分**：明确区分 **「源码已实现」**、**「实际已验收（标注 macOS / Windows 实机范围）」** 与 **「安装包已发布（仓库 `releases/` 或 GitHub Releases 真实附件）」**，严禁将开发态写成已发布或将未实测写成已验收。
 2. **多端版本分别核对**（以源码配置为准，不凭记忆推测）：
-   - Monorepo 根版本：`package.json`（当前基线 `3.0.1`）
-   - 桌面端版本：`apps/desktop/package.json`、`apps/desktop/src-tauri/tauri.conf.json`、`apps/desktop/src-tauri/Cargo.toml`（当前基线 `3.0.1`）
-   - 浏览器扩展版本：`apps/extension/manifest.json` 及 `releases/chrome-extension-*.zip`（当前基线 `3.0.1`）
-   - 安卓端版本：`releases/exam-assistant-*-android-*.apk`（当前基线 `v2.5` debug APK）与 `apps/android/web/` 新版移动界面交付状态
+   - Monorepo 根版本：`package.json`（当前基线 `3.0.3`）
+   - 桌面端版本：`apps/desktop/package.json`、`apps/desktop/src-tauri/tauri.conf.json`、`apps/desktop/src-tauri/Cargo.toml`（当前基线 `3.0.3`）
+   - 浏览器扩展版本：`apps/extension/manifest.json` 及 GitHub Releases `Lucid-*-chrome-extension.zip`（当前基线 `3.0.3`）
+   - 安卓端版本：`releases/exam-assistant-*-android-*.apk`（当前基线 `v2.5` 稳定签名 + `3.0.3` 液态玻璃预览 APK）与 `apps/android/web/` 移动界面交付状态
 3. **跨端协同与隐私边界交叉核验**：核清桌面端内置 `18765` 接收服务、扩展 `18766` 桥接与同步范围、旧版 APK 可用边界与新版移动 Web 的关系；写明哪些数据仅存本地（SQLite、系统钥匙串、本地题库），哪些操作会请求用户自行配置的远程模型 API。
 
 ### 4.2 标准 6 段式结构与版式基线（GitHub 兼容 Markdown）
