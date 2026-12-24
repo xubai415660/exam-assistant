@@ -4,7 +4,7 @@
 | :--- | :--- |
 | **设计风格** | Apple Liquid Glass（苹果液态玻璃质感） × OpenAI Codex（高信噪比工程美学） |
 | **主题体系** | 跟随系统（System Auto） / 浅色模式（Light） / 深色模式（Dark） |
-| **适配平台** | macOS 12+（AppKit Vibrancy）& Windows 10/11（Mica / Acrylic & 优雅降级） |
+| **适配平台** | macOS 12+（AppKit Vibrancy）、Windows 10/11（Mica / Acrylic & 优雅降级）& Android APK / Mobile Web（Capacitor WebView） |
 | **文档版本** | v1.1（补充多端协同中心、插件一键安装引导与安卓免终端扫码交互设计） |
 | **关联文档** | [01-PRD-需求文档.md](./01-PRD-需求文档.md) · [03-Tech-开发文档.md](./03-Tech-开发文档.md) |
 
@@ -402,3 +402,53 @@ graph TD
   - **非 Chromium 默认浏览器**：在引导弹窗内温和提示「当前默认浏览器为 Safari / Firefox，浏览器插件需在 Chromium 内核运行」，并直接列出已检测到的 Chrome / Edge / Brave 快捷卡片。
   - **VPN / 虚拟网卡告警**：当检测到本机存在活跃代理/虚拟网卡且局域网 IP 可能变动时，二维码下方出现柔和琥珀色提示条「已自动跳过虚拟网卡；若扫码超时请切换物理网卡或开启公网隧道」。
   - **端口占用冲突**：`18765` 或 `18766` 启动失败时，卡片顶部显示绯红提示条「端口 18765 已被占用（请先关闭旧版终端接收端脚本）」，并提供「重新检测」与「修改端口」快捷按钮。
+
+---
+
+## 6. 移动端（Android APK & Mobile Web）视觉与交互重塑规范
+
+### 6.1 视觉定位与三端统一原则
+- 现有 `releases/exam-assistant-v2.5-android-debug.apk` 为 **Capacitor 混合应用**（`appId: com.examassistant.receiver`），全部界面位于 `assets/public/` 静态资源中。
+- 提取整理后的 `apps/android/web/` 作为移动端前端单一源，同时服务 **Android APK** 与桌面端 `18765` 内置 **Mobile Web** 页面。
+- 全面升级至与桌面端一致的 **Apple Liquid Glass × Codex** 双主题系统（深色 Obsidian Smoked Glass / 浅色 Codex Clean / 跟随系统）：**玻璃仅用于顶栏、底栏、弹窗与悬浮胶囊，答题卡与设置列表保持高对比实底（WCAG AA ≥ 4.5:1）**。
+
+### 6.2 移动端页面结构与核心线框（390×844 单手优先 + ≥900px 双栏自适应）
+
+```text
++------------------------------------------+
+|  知微 · Lucid [v2.5]  [○ 自动] [● 已连接] |  <- 液态玻璃顶栏 (blur 20px + 1px 底边)
++------------------------------------------+
+|  当前题目  [单选题] [本地题库]  17:48 [复制] |  <- 卡片头部（语义胶囊 + 等宽时间）
+|                                          |
+|              待机 / 答案主视区             |
+|                                          |
+|                  A                       |  <- 居中超大等宽粗体（三档字号自适应）
+|                                          |
+|  [ 纯答案模式 · 含解析 ]       [展开解析 ▾] |  <- 按需折叠条 (#peekRow)
+|  +------------------------------------+  |
+|  | 考点解析 / 题干核对                  |  |  <- 实底微透次级卡片
+|  +------------------------------------+  |
+|                                          |
+|  历史 1/42         [较早] [实时] [较新]    |  <- 卡片底栏（≥44px 触控热区）
++------------------------------------------+
+|    [∿ 实时接收]   [◷ 识题历史]   [⚙ 设置]  |  <- 液态玻璃底栏 (safe-area-inset-bottom)
++------------------------------------------+
+```
+
+- **实时接收页（`#viewLive`）**：强化答案主视觉层级与单手操作效率；来源徽章色与桌面端浮窗完全一致——`本地题库` 翡翠绿、主模型品牌蓝、`备线` 琥珀色；长文/同屏多题自动切换为左对齐题号网格卡片，避免折行拥挤。
+- **识题历史页（`#viewHistory`）**：顶部精简标题与计数 + `清空` / `回到实时` 操作，搜索框采用圆角胶囊输入，历史卡片左侧显示答案药丸与题型徽章、右侧显示时间与摘要，点击即时回显。
+- **连接与设置页（`#viewSettings`）**：按 4 个清晰实底分组卡片重组——① `连接电脑`（高优先级主色「扫码配对」大按钮 + 可折叠手动粘贴配对 JSON/链接表单）；② `显示与提醒偏好`（答案内容/字号/主题分段控制器 + 震动与常亮开关）；③ `安卓后台与系统通知`（原生前台服务开关 + 小米系统通知 MiPush 折叠卡）；④ `扩展与连接状态`（只读双列键值列表，等宽对齐）。
+- **扫码取景弹窗（`#scanDialog`）**：圆角玻璃模态框 + 居中正方形扫码框视觉引导 + 清晰状态提示。
+
+### 6.3 移动端 Design Tokens 与触控排版细节
+- **复用第 4.1 节色板**：浅色 `--bg-canvas: #F8FAFC` / `--bg-surface: #FFFFFF`；深色 `--bg-canvas: #0E1015` / `--bg-surface: #151821`；玻璃顶/底栏 `--bg-glass-shell` + `backdrop-filter: blur(20px) saturate(165%)` + 顶部 1px 高光线；尊重 `prefers-reduced-transparency` 自动降级为实体高对比底色。
+- **排版与数字**：答案与时间戳、历史计数统一强制 `font-variant-numeric: tabular-nums`；三档答案字号 `standard` / `large` / `xlarge` 分别对应单题 `42px` / `52px` / `62px`，多题与长文本自动阶梯缩放。
+- **全面屏与触控**：`viewport-fit=cover` 适配刘海/灵动岛与底部手势条（`env(safe-area-inset-*)`）；所有可点击按钮/分段项最小触控高度 ≥ `44px`；`<meta name="theme-color">` 随深浅主题切换实时同步至 `#0E1015` / `#F8FAFC`。
+
+### 6.4 DOM 契约与原生桥接保护红线（改版必保）
+为确保在不改动既有 `app.js` 业务及 Capacitor 原生能力（`@capacitor/barcode-scanner`、`haptics`、`network`、`keep-awake`、前台通知与 MiPush）的前提下完成样式升级，改版 `index.html` 与 `app.css` 时**必须 100% 保留以下关键 DOM ID 与 `data-*` 属性**：
+- **顶栏**：`#extAutoPill`、`#extAutoDot`、`#extAutoTxt`、`#connectionButton`、`#connectionDot`、`#connectionStatus`
+- **实时接收**：`#viewLive`、`#result`、`#questionLabel`、`#questionType`、`#modelBadge`、`#answerTime`、`#copyAnswerBtn`、`#answerStageLabel`、`#answer`、`#initialPairWrap`、`#initialPairButton`、`#peekRow`、`#peekToggleBtn`、`#reasonSection`、`#reason`、`#questionSection`、`#question`、`#historyStatus`、`#older`、`#live`、`#newer`
+- **识题历史**：`#viewHistory`、`#histCount`、`#clearHistBtn`、`#jumpLiveBtn`、`#histSearch`、`#histBox`
+- **连接与设置**：`#viewSettings`、`#pairSection`、`#pairForm`、`#scanButton`、`#pairInput`、`#paste`、`#pairMessage`、`#prefModeGroup`、`#prefScaleGroup`、`#prefThemeGroup`、`#vibration`、`#keepAwakeToggle`、`#androidNotifyGroup`、`#localNotificationSettings`、`#localNotificationToggle`、`#localNotificationStatus`、`#miPushSettings`、`#miPushForm`、`#miPushAppId`、`#miPushAppKey`、`#miPushRegister`、`#miPushCopy`、`#miPushSystemSettings`、`#miPushStatus`、`#statConn`、`#statExtAuto`、`#statExtChannels`、`#statMiPush`
+- **弹窗与底栏**：`#scanDialog`、`#camera`、`#closeScan`、`#scanMessage`、`.bottom-nav`（`data-mobile-view="live|history|settings"`）

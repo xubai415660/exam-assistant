@@ -204,6 +204,10 @@ flowchart TB
    - 移植 `mi_push.py` HTTP 推送逻辑至 Rust `reqwest`；`AppSecret` 存入系统钥匙串（Account：`mipush:app_secret`），`RegID` / `ChannelID` / `TemplateID` 存入 `app_settings`，保存即热生效，彻底消除终端环境变量。
 6. **端口冲突与优雅降级**：
    - 绑定 `18765` / `18766` 遇到 `AddrInUse` 时返回结构化错误码与提示文案（常见于旧版 Python 终端接收端尚未退出），支持前端重新检测或修改监听端口。
+7. **移动端 UI 单一源与 APK 样式重打包路径**：
+   - 现有 `releases/exam-assistant-v2.5-android-debug.apk` 为 Capacitor 混合应用（原生插件：`@capacitor/barcode-scanner`、`haptics`、`network`、`keep-awake`），UI 位于 `assets/public/`；
+   - 提取后的静态资源统一沉淀于 `apps/android/web/`，同时供给桌面端 `18765` 内置 Mobile Web 与 Android APK 共用；
+   - **双轨构建**：① 若取得完整 Capacitor/Android 源码工程，置于 `apps/android/` 后沿用原调试签名证书执行 `capacitor sync android` + Gradle 构建（支持直接覆盖安装保留原配对与 MiPush 设置）；② 若仅基于现有 APK 成品改版样式，则替换 `assets/public/` 后经 `zipalign` + `apksigner` 重新签名输出新版本号 APK 至 `releases/`（保留原 `v2.5` 备份包，首次更换签名须提示用户卸载旧版后安装）。
 
 ---
 
@@ -526,7 +530,8 @@ exam-assistant/
 │   │   ├── desktop-bridge.js          # [新增] 对接 18766 配置同步、SSE 与代理识题
 │   │   ├── background.js / content.js / bookmark-output.js / popup.*
 │   │   └── question-bank/
-│   └── android/                       # [移动端] Android 源码与协议接入预留位
+│   └── android/                       # [移动端] Android 工程预留位与统一前端资源
+│       ├── web/                       # [规划] 提取自 v2.5 assets/public/，供 APK 与 18765 Mobile Web 共用
 │       └── README.md                  # 当前复用 releases/exam-assistant-v2.5-android-debug.apk
 ├── packages/
 │   ├── shared-core/                   # 跨端共享纯 TS 核心算法 + Golden Tests
@@ -539,7 +544,7 @@ exam-assistant/
 ├── scripts/                           # [新增] 跨端自动化构建与编排脚本
 │   ├── sync-bundle-assets.mjs         # 将 apps/extension/ 与 APK 同步进 desktop src-tauri/resources/
 │   ├── pack-extension.mjs             # 打包浏览器扩展发布 ZIP 至 releases/
-│   └── migrate-monorepo.sh            # 现状目录 → 标准 Monorepo 平滑迁移脚本（迁移前需建 Git 基线）
+│   └── repack-android-apk.mjs         # [规划] 将 apps/android/web/ 重打包并签名生成新版 APK（可选）
 ├── fixtures/                          # [新增] 开发与测试示例数据
 │   └── question-banks/                # 收纳根目录示例题库 .xlsx
 ├── releases/                          # 对外发布成品（APK / 扩展 ZIP / 桌面 DMG·NSIS）
@@ -597,7 +602,7 @@ exam-assistant/
 | **M3** | **模型中心、流式容灾与 Token 遥测采集** | 供应商/自定义模型 CRUD、`/models` 自动拉取与视觉标识、主备容灾与参数降级、SSE 流式调用 + `usage`/TTFT/tok/s 精准入库、考前一键体检 | 1. 自由添加自定义供应商并跑通固定 `OK` 识图测速；<br/>2. 模拟主线超时/429 自动无感切备线，且 `api_request_logs` 准确记下两条日志；<br/>3. 主流厂商流式调用正确拆分未缓存输入/缓存命中/输出与成本。 |
 | **M4** | **桌面识题闭环、防录屏浮窗与记录中心** | 跨屏框选遮罩、固定监控区、macOS Vision / WinRT 原生 OCR、三级识题流水线、双端非激活防录屏 HUD、一键老板键、识题记录与复盘导出 | 1. macOS（QuickTime/OBS/会议共享）与 Windows（OBS/会议共享）实测防录屏浮窗不可见，点击浮窗内全部按钮不抢占前台窗口焦点；<br/>2. 题库命中端到端 ≤ 350ms 且消耗 0 Token；未命中自动转 VLM 并支持部分命中合并；<br/>3. 识题记录完整留存原图、题目、答案、解析并可 FTS5 检索与导出 MD/JSON/CSV。 |
 | **M5** | **CC Switch × 热力图 Token 用量面板** | 4 联 KPI 卡片、缓存占比条、按天柱状图、Token 活动热力图与高峰时间轴、集中度洞察、供应商/模型汇总、虚拟滚动请求日志表与单价回算 | 1. 造 5 万条模拟日志压测，面板首屏渲染 ≤ 300ms、日志表滚动 60fps；<br/>2. 点击柱状图/热力图日期可联动筛选下方日志，点击日志行可直达对应识题记录；<br/>3. 浅/深双主题下视觉密度、对齐与可读性达到设计文档标准。 |
-| **M6** | **多端零终端协同（插件一键安装同步 & 安卓扫码直连）** | `18766` 插件桥接与配置同步 SSE、双同步模式（`desktop_proxy`/`full_offline`）、浏览器探测与双轨安装引导、`desktop-bridge.js`、内置免终端 `18765` 接收服务（矢量二维码/APK 下载/物理网卡过滤/Cloudflared/MiPush 钥匙串） | 1. 点击「安装插件」自动拉起默认 Chromium 浏览器（非 Chromium 降级选择已装浏览器），安装后自动握手变绿；<br/>2. 桌面端切换主备模型后，插件 1s 内自动同步且代理模式不泄露 API Key、消耗统一计入桌面 Token 面板；<br/>3. 零 Python 零终端直接用既有 v2.5 安卓 APK 扫码配对并收到推送。 |
+| **M6** | **多端零终端协同（插件一键安装同步 & 安卓扫码直连 & APK 改版）** | `18766` 插件桥接与配置同步 SSE、双同步模式（`desktop_proxy`/`full_offline`）、浏览器探测与双轨安装引导、`desktop-bridge.js`、内置免终端 `18765` 接收服务（矢量二维码/APK 下载/物理网卡过滤/Cloudflared/MiPush 钥匙串）、`apps/android/web/` 与 APK Apple Liquid Glass × Codex 样式改版 | 1. 点击「安装插件」自动拉起默认 Chromium 浏览器（非 Chromium 降级选择已装浏览器），安装后自动握手变绿；<br/>2. 桌面端切换主备模型后，插件 1s 内自动同步且代理模式不泄露 API Key、消耗统一计入桌面 Token 面板；<br/>3. 零 Python 零终端直接用安卓 APK 扫码配对并收到推送，且 `390×844` 深浅双主题下样式与原生插件/通知全部回归通过。 |
 | **M7** | **演练沙盒、Monorepo 收口与双端打包签名** | 自动监测（dHash）、内置模拟考场演练窗、首次引导与权限跳转、旧扩展 JSON / QuizLens `qbank.db` 导入、可选 PP-OCRv6 插件、按第 7.2 节收口标准 Monorepo 结构、双端打包签名 | 1. 在模拟考场演练窗中实测自动监测与框选识题全通；<br/>2. 成功导入旧版扩展配置和 QuizLens `qbank.db`；<br/>3. 完成标准 Monorepo 结构归位，输出 macOS Universal `.dmg`（签名+公证就绪）与 Windows `.exe`/`.msi`（NSIS/WiX），基础包体 ≤ 30 MB。 |
 
 ---
@@ -615,4 +620,4 @@ exam-assistant/
   2. **不抢焦点专项**：浏览器打开含 `window.onblur` / `visibilitychange` 监控的测试页，点击浮窗复制、展开解析、切换透明度与翻看历史，验证目标网页触发 `0` 次失焦事件。
   3. **多屏 DPI 专项**：主屏 200% + 副屏 100% 跨屏框选与拔插外接屏窗口坐标归位。
   4. **高数据量专项**：导入 2 万道题库 + 5 万条请求日志，验证启动、搜索、匹配、图表与滚动性能。
-  5. **三端协同专项**：在默认 Chrome/Edge 与默认 Safari 降级场景分别实测「一键安装插件」流程；桌面端切换主/备模型与考纲后验证插件 ≤ 1s 自动同步且 `desktop_proxy` 模式下浏览器存储零明文 API Key；免开终端直接用 `exam-assistant-v2.5-android-debug.apk` 扫码配对并验证实时推送与口令重置踢出；用普通网页脚本请求 `127.0.0.1:18766/bridge/config` 验证被 `Origin`/令牌校验严格拒绝。
+  5. **三端协同专项**：在默认 Chrome/Edge 与默认 Safari 降级场景分别实测「一键安装插件」流程；桌面端切换主/备模型与考纲后验证插件 ≤ 1s 自动同步且 `desktop_proxy` 模式下浏览器存储零明文 API Key；免开终端直接用安卓 APK 扫码配对并验证实时推送与口令重置踢出；在 `390×844` 视口（深/浅双主题）与实机验证改版后的 APK/Mobile Web 排版、长题干滚动、扫码、前台通知与 MiPush 零回归；用普通网页脚本请求 `127.0.0.1:18766/bridge/config` 验证被 `Origin`/令牌校验严格拒绝。
