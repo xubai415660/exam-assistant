@@ -477,7 +477,7 @@ CREATE INDEX idx_paired_clients_type ON paired_clients(client_type, revoked_at);
 
 ## 6. 现有仓库代码复用与迁移清单
 
-在不破坏用户现有 [chrome-extension/](../chrome-extension/) 与 [anti-record-receiver/](../anti-record-receiver/) 目录的前提下，精确界定每份现有源码的处置方式：
+在不破坏用户现有 [apps/extension/](../apps/extension/)（原 `chrome-extension/`）并完整承接历史 `anti-record-receiver/`（已收编进桌面端并从工作区移除，存于 Git 历史）能力的前提下，精确界定每份现有源码的处置方式：
 
 | 现有文件 | 行数 | 处置方式 | 具体落地方案 |
 | :--- | :---: | :--- | :--- |
@@ -556,12 +556,8 @@ exam-assistant/
 │   ├── sync-bundle-assets.mjs         # 将 apps/extension/ 与 APK 同步进 desktop src-tauri/resources/
 │   ├── pack-extension.mjs             # 打包浏览器扩展发布 ZIP 至 releases/
 │   └── repack-android-apk.mjs         # [规划] 将 apps/android/web/ 重打包并签名生成新版 APK（可选）
-├── fixtures/                          # [新增] 开发与测试示例数据
-│   └── question-banks/                # 收纳根目录示例题库 .xlsx
 ├── releases/                          # 对外发布成品（APK / 扩展 ZIP / 桌面 DMG·NSIS）
-├── legacy/
-│   └── anti-record-receiver/          # [归档] 旧版 Python/Swift 终端接收端（只读参考，防误改）
-├── prompt/                            # 产品 / UI 设计 / 技术架构文档
+├── prompt/                            # 00–07 产品 / UI 设计 / 技术 / 台账 / 验收 / ADR / SOP 文档
 │   ├── 01-PRD-需求文档.md
 │   ├── 02-Design-设计文档.md
 │   └── 03-Tech-开发文档.md
@@ -575,7 +571,7 @@ exam-assistant/
 1. **多端平权归位**：所有面向最终用户的运行端统一收敛于 `apps/`，告别根目录混放。
 2. **协议单一事实源**：`18765` 与 `18766` 的消息结构、枚举、二维码编码规则沉淀在 `packages/protocol/`，避免桌面端、扩展与安卓端各写一套导致字段漂移。
 3. **产物与源码分离**：`apps/desktop/src-tauri/resources/` 为构建同步目录（不手工改写），统一通过 `scripts/sync-bundle-assets.mjs` 从 `apps/extension/` 与 `releases/` 拉取；测试 `.xlsx` 归入 `fixtures/`。
-4. **旧脚本隔离归档**：旧版终端 Python/Swift 脚本移入 `legacy/anti-record-receiver/`，明确其只读参考身份，防止与桌面端内置服务混淆。
+4. **旧脚本彻底退场**：原终端 Python/Swift 接收脚本已被桌面端 Rust 引擎完全替代并从工作区移除（保留于 Git 历史可追溯），避免与主干混杂或被误用。
 5. **平滑演进零破坏**：在确认所有并行开发任务空闲且初始化 Git 基线前，允许暂保当前 `desktop/`、`chrome-extension/` 根目录布局开发，收口阶段再统一迁移。
 
 ### 7.2 现状 → 标准 Monorepo 迁移记录（已完成目录归位与路径对照）
@@ -586,7 +582,7 @@ exam-assistant/
 | :--- | :--- | :--- |
 | `desktop/` | `apps/desktop/` | 同步更新 `.gitignore`、`pnpm-workspace.yaml` 与根 `package.json` 脚本 |
 | `chrome-extension/` | `apps/extension/` | 迁完需在已安装 Chrome 的扩展页重新「加载已解压的扩展程序」指向新路径 |
-| `anti-record-receiver/` | `legacy/anti-record-receiver/` | 历史参考归档 |
+| `anti-record-receiver/` | *(已收编移除)* | 能力已全部由 `apps/desktop/src-tauri/` 原生替代，历史归档存于 Git 记录 |
 | `研发类劳务人员入场安全考试题库 - 附答案.xlsx` | `fixtures/question-banks/` | 与源码根解耦 |
 | *(新建)* | `apps/android/` · `packages/protocol/` · `scripts/` | 补齐预留位、跨端协议契约与资源同步脚本 |
 

@@ -1,4 +1,5 @@
 use crate::bridge::browsers::copy_text_to_clipboard;
+use crate::bridge::BridgeService;
 use crate::db::Database;
 use crate::receiver::mipush::{MiPushConfigView, MiPushStoredConfig};
 use crate::receiver::network::LanDiscoveryResult;
@@ -21,6 +22,7 @@ pub fn receiver_get_pairing(
 pub async fn receiver_toggle(
     app: AppHandle,
     db: State<'_, Database>,
+    bridge: State<'_, BridgeService>,
     receiver: State<'_, Arc<ReceiverService>>,
     enabled: bool,
 ) -> Result<ReceiverPairingSnapshot, String> {
@@ -32,7 +34,7 @@ pub async fn receiver_toggle(
         receiver.emit_pairing_updated(&app);
         receiver.emit_clients_changed(&app);
     }
-    let _ = db;
+    bridge.notify_config_updated(&db, Some(&app));
     let apk_ok = resolve_android_apk_path(Some(&app)).is_some();
     Ok(receiver.pairing_snapshot(apk_ok))
 }
@@ -54,6 +56,7 @@ pub fn receiver_set_auto_start(
 pub async fn receiver_set_port(
     app: AppHandle,
     db: State<'_, Database>,
+    bridge: State<'_, BridgeService>,
     receiver: State<'_, Arc<ReceiverService>>,
     port: u16,
 ) -> Result<ReceiverPairingSnapshot, String> {
@@ -65,6 +68,7 @@ pub async fn receiver_set_port(
     } else {
         receiver.emit_pairing_updated(&app);
     }
+    bridge.notify_config_updated(&db, Some(&app));
     let apk_ok = resolve_android_apk_path(Some(&app)).is_some();
     Ok(receiver.pairing_snapshot(apk_ok))
 }

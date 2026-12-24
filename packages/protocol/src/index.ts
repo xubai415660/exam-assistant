@@ -12,10 +12,14 @@ export const RECEIVER_TOKEN_HEADER = "X-Token";
 /** 插件与桌面端的同步模式：默认代理模式不向浏览器下发 API Key */
 export type BridgeSyncMode = "desktop_proxy" | "full_offline";
 
+/** 识题策略模式：仅题库（零模型消耗） / 混合（题库优先未命中回退模型） / 纯大模型 */
+export type SolveMode = "bank_only" | "hybrid" | "model_only";
+
 export interface BridgeHealthResponse {
   ok: boolean;
   appVersion: string;
   configVersion: number;
+  banksVersion?: number;
   supportedModes: BridgeSyncMode[];
   paired: boolean;
 }
@@ -44,9 +48,21 @@ export interface BridgeModelRoute {
   imageDetail?: "auto" | "low" | "high";
 }
 
+export interface BridgeReceiverStatus {
+  running: boolean;
+  port: number;
+  lanUrl: string;
+  publicUrl: string;
+  answerUrl: string;
+  onlineClients: number;
+  pushRecommended: boolean;
+}
+
 export interface BridgeConfigSnapshot {
   configVersion: number;
+  banksVersion?: number;
   syncMode: BridgeSyncMode;
+  solveMode: SolveMode;
   primary: BridgeModelRoute;
   backupEnabled: boolean;
   backup?: BridgeModelRoute;
@@ -54,6 +70,8 @@ export interface BridgeConfigSnapshot {
   customPrompt?: string;
   autoRecognizeEnabled: boolean;
   enabledBankCount: number;
+  totalEnabledQuestions?: number;
+  receiver?: BridgeReceiverStatus;
   updatedAt: number;
 }
 
@@ -61,15 +79,59 @@ export type BridgeEventType =
   | "config_updated"
   | "status_updated"
   | "bank_updated"
+  | "solve_synced"
   | "revoked";
+
+export interface BridgeOptionItem {
+  letter?: string;
+  text: string;
+}
+
+export interface BridgePageQuestion {
+  pageNumber?: number | null;
+  type?: string;
+  stem: string;
+  options: Array<BridgeOptionItem | string>;
+  complete?: boolean;
+}
+
+export interface BridgeMappedOption {
+  pageLetter: string;
+  bankLetter: string;
+  text: string;
+}
 
 export interface BridgeSolveRequest {
   requestId: string;
   imageDataUrl?: string;
   questionText?: string;
-  options?: string[];
+  /** 支持结构化 { letter, text }[]（透传真实 A-F 字母），同时向后兼容旧版 string[] */
+  options?: Array<BridgeOptionItem | string>;
+  /** 支持同屏多题透传至桌面端题库匹配与合并 */
+  questions?: BridgePageQuestion[];
   layout?: "single" | "multi";
+  solveMode?: SolveMode;
   forceModel?: boolean;
+}
+
+export interface BridgeSolveResponse {
+  ok: boolean;
+  requestId: string;
+  recordId?: string;
+  source: "bank" | "model" | "hybrid" | "miss" | "error";
+  answer: string;
+  qtype: string;
+  reason: string;
+  question: string;
+  displayModel: string;
+  usedBackup: boolean;
+  latencyMs: number;
+  reordered?: boolean;
+  mappedOptions?: BridgeMappedOption[];
+  bankName?: string;
+  missReason?: string;
+  missDetail?: string;
+  error?: string;
 }
 
 export interface BridgeReportRequest {
@@ -78,9 +140,97 @@ export interface BridgeReportRequest {
   answer?: string;
   reason?: string;
   questionText?: string;
+  options?: Array<BridgeOptionItem | string>;
+  qtype?: string;
+  resultSource?: "bank" | "model" | "hybrid" | "miss" | "error";
   displayModel?: string;
+  reordered?: boolean;
+  mappedOptions?: BridgeMappedOption[];
   durationMs?: number;
   timestamp?: number;
+}
+
+export interface BridgeBankQuestionItem {
+  id?: number;
+  number: string;
+  type: string;
+  category?: string;
+  prompt: string;
+  options: string[];
+  answer: string;
+  judgeValue?: "true" | "false" | null;
+  explanation?: string;
+}
+
+export interface BridgeBankItem {
+  id: string;
+  name: string;
+  description?: string;
+  enabled: boolean;
+  priority: number;
+  totalCount: number;
+  updatedAt: number;
+  questions: BridgeBankQuestionItem[];
+}
+
+export interface BridgeBanksResponse {
+  ok: boolean;
+  banksVersion: number;
+  unchanged: boolean;
+  totalBanks: number;
+  totalQuestions: number;
+  banks: BridgeBankItem[];
+}
+
+export interface BridgeBankPushRequest {
+  id?: string;
+  name: string;
+  description?: string;
+  questions: BridgeBankQuestionItem[];
+}
+
+export interface BridgeHistoryItem {
+  id: string;
+  createdAt: number;
+  triggerSource: string;
+  layout: string;
+  resultSource: string;
+  status: string;
+  qtype: string;
+  questionText: string;
+  options: string[];
+  answer: string;
+  reason: string;
+  displayModel: string;
+  usedBackup: boolean;
+  totalDurationMs: number;
+  reordered?: boolean;
+  mappedOptions?: BridgeMappedOption[];
+}
+
+export interface BridgeHistoryResponse {
+  ok: boolean;
+  total: number;
+  items: BridgeHistoryItem[];
+}
+
+export interface BridgeSolveSyncedEvent {
+  recordId: string;
+  originClientId?: string;
+  triggerSource: string;
+  resultSource: string;
+  status: string;
+  qtype: string;
+  questionText: string;
+  options?: string[];
+  answer: string;
+  reason: string;
+  displayModel: string;
+  usedBackup: boolean;
+  durationMs: number;
+  reordered?: boolean;
+  mappedOptions?: BridgeMappedOption[];
+  timestamp: number;
 }
 
 // ========== 18765：安卓 APK / Mobile Web 免终端接收协议 ==========

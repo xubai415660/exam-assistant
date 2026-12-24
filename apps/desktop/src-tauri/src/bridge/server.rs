@@ -1,13 +1,15 @@
-use crate::banks::BankService;
+use crate::banks::{import_pushed_bank, load_enabled_banks_for_sync, BankService};
 use crate::bridge::{
-    BridgeConfigSnapshot, BridgeHandshakeEvent, BridgeHealthResponse, BridgePairRequest,
-    BridgePairResponse, BridgeReportRequest, BridgeService, BridgeSolveRequest,
-    BRIDGE_TOKEN_HEADER,
+    get_banks_version, normalize_solve_mode, BridgeBankPushRequest, BridgeBanksResponse,
+    BridgeConfigSnapshot, BridgeHandshakeEvent, BridgeHealthResponse, BridgeHistoryItem,
+    BridgeHistoryResponse, BridgeOptionInput, BridgePairRequest, BridgePairResponse,
+    BridgeReceiverStatus, BridgeReportRequest, BridgeService, BridgeSolveRequest,
+    BridgeSolveSyncedEvent, BRIDGE_TOKEN_HEADER,
 };
 use crate::capture::preprocess_and_save_capture;
 use crate::commands::HudDisplayPayload;
 use crate::db::Database;
-use crate::matcher::{MatchOptions, PageOption, PageQuestion};
+use crate::matcher::{MappedOptionDetail, MatchOptions, PageOption, PageQuestion};
 #[cfg(test)]
 use crate::models::router::FailoverPolicy;
 #[cfg(test)]
@@ -15,12 +17,15 @@ use crate::models::store::SecretStore;
 use crate::models::store::{get_active_route, get_config_version, KeyringSecretStore};
 use crate::models::ModelService;
 use crate::solve::history::{
-    finalize_solve_record, insert_pending_solve_record, FinalizeSolveUpdate, PendingSolveInsert,
+    finalize_solve_record, insert_pending_solve_record, list_solve_records, FinalizeSolveUpdate,
+    HistoryFilter, PendingSolveInsert,
 };
-use crate::solve::layout::BankHitRecord;
+use crate::solve::layout::{
+    merge_partial_bank_and_model, BankHitRecord, ParsedAnswerSummary,
+};
 use crate::solve::pipeline::{execute_pipeline_core, SolveRunOptions};
 use crate::window::{hide_hud, show_hud, WindowController};
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Response};
@@ -67,6 +72,7 @@ pub struct TestBridgeRuntime {
     pub secrets: Arc<dyn SecretStore>,
     pub http_client: reqwest::Client,
     pub policy: FailoverPolicy,
+    pub receiver_status: Option<BridgeReceiverStatus>,
 }
 
 #[derive(Clone)]
@@ -109,10 +115,39 @@ impl BridgeAppState {
             BridgeRuntime::Tauri(app) => {
                 let db = app.state::<Database>();
                 let bridge = app.state::<BridgeService>();
-                bridge.build_config_snapshot(&db, &KeyringSecretStore)
+                let receiver = app
+                    .try_state::<std::sync::Arc<crate::receiver::ReceiverService>>()
+                    .map(|r| {
+                        let snap = r.pairing_snapshot(false);
+                        let push_recommended = snap.running
+                            && (snap.online_clients > 0 || !snap.lan_url.trim().is_empty());
+                        BridgeReceiverStatus {
+                            running: snap.running,
+                            port: snap.port,
+                            lan_url: snap.lan_url,
+                            public_url: snap.public_url,
+                            answer_url: format!("http://127.0.0.1:{}/answer", snap.port),
+                            online_clients: snap.online_clients,
+                            push_recommended,
+                        }
+                    });
+                bridge.build_config_snapshot(&db, &KeyringSecretStore, receiver)
             }
             #[cfg(test)]
-            BridgeRuntime::Test(t) => t.bridge_svc.build_config_snapshot(&t.db, t.secrets.as_ref()),
+            BridgeRuntime::Test(t) => t.bridge_svc.build_config_snapshot(
+                &t.db,
+                t.secrets.as_ref(),
+                t.receiver_status.clone(),
+            ),
+        }
+    }
+
+    #[allow(irrefutable_let_patterns)]
+    fn app_handle(&self) -> Option<AppHandle> {
+        if let BridgeRuntime::Tauri(app) = &*self.runtime {
+            Some(app.clone())
+        } else {
+            None
         }
     }
 
@@ -301,15 +336,16 @@ async fn handle_bridge_health(State(state): State<BridgeAppState>, headers: Head
     };
 
     let token = extract_bridge_token(&headers);
-    let (app_version, config_version, paired) = state.with_db(|db| {
+    let (app_version, config_version, banks_version, paired) = state.with_db(|db| {
         state.with_bridge(|b| {
             let ver = get_config_version(db);
+            let bver = get_banks_version(db);
             let is_paired = !token.is_empty()
                 && b.authenticate_token(db, &token)
                     .ok()
                     .flatten()
                     .is_some();
-            (b.app_version.clone(), ver, is_paired)
+            (b.app_version.clone(), ver, bver, is_paired)
         })
     });
 
@@ -317,6 +353,7 @@ async fn handle_bridge_health(State(state): State<BridgeAppState>, headers: Head
         ok: true,
         app_version,
         config_version,
+        banks_version,
         supported_modes: vec!["desktop_proxy".to_string(), "full_offline".to_string()],
         paired,
     };
@@ -514,10 +551,187 @@ async fn handle_bridge_events(State(state): State<BridgeAppState>, headers: Head
     with_cors(sse.into_response(), origin)
 }
 
-async fn handle_bridge_solve(
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BanksSyncQuery {
+    since_version: Option<i64>,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HistorySyncQuery {
+    limit: Option<usize>,
+}
+
+fn leading_letter_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^([A-Fa-f])\s*[.、．:：)）]\s*(.+)$").unwrap())
+}
+
+/// 严格保留结构化选项真实字母（A–F），彻底杜绝按数组下标硬猜 A/B/C/D；仅对旧版纯字符串做向后兼容
+fn parse_bridge_options(opts: &[BridgeOptionInput]) -> Vec<PageOption> {
+    let mut out = Vec::with_capacity(opts.len());
+    for (idx, item) in opts.iter().enumerate() {
+        match item {
+            BridgeOptionInput::Structured { letter, text } => {
+                let raw_text = text.trim();
+                if raw_text.is_empty() {
+                    continue;
+                }
+                let explicit_letter = letter
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_ascii_uppercase());
+                let (resolved_letter, resolved_text) = if let Some(l) = explicit_letter {
+                    (l, raw_text.to_string())
+                } else if let Some(cap) = leading_letter_re().captures(raw_text) {
+                    (
+                        cap.get(1).unwrap().as_str().to_ascii_uppercase(),
+                        cap.get(2).unwrap().as_str().trim().to_string(),
+                    )
+                } else {
+                    (String::new(), raw_text.to_string())
+                };
+                out.push(PageOption {
+                    letter: resolved_letter,
+                    text: resolved_text,
+                });
+            }
+            BridgeOptionInput::Plain(raw) => {
+                let raw_text = raw.trim();
+                if raw_text.is_empty() {
+                    continue;
+                }
+                if let Some(cap) = leading_letter_re().captures(raw_text) {
+                    out.push(PageOption {
+                        letter: cap.get(1).unwrap().as_str().to_ascii_uppercase(),
+                        text: cap.get(2).unwrap().as_str().trim().to_string(),
+                    });
+                } else {
+                    let fallback_letter = char::from(b'A' + (idx as u8).min(25)).to_string();
+                    out.push(PageOption {
+                        letter: fallback_letter,
+                        text: raw_text.to_string(),
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+fn flatten_bridge_option_texts(opts: &[BridgeOptionInput]) -> Vec<String> {
+    parse_bridge_options(opts)
+        .into_iter()
+        .map(|o| {
+            if o.letter.is_empty() {
+                o.text
+            } else {
+                format!("{}. {}", o.letter, o.text)
+            }
+        })
+        .collect()
+}
+
+fn build_page_questions_from_request(req: &BridgeSolveRequest) -> Vec<PageQuestion> {
+    if let Some(ref qs) = req.questions {
+        if !qs.is_empty() {
+            return qs
+                .iter()
+                .enumerate()
+                .map(|(idx, q)| PageQuestion {
+                    page_number: q.page_number.or(Some((idx + 1) as i32)),
+                    qtype: q.qtype.clone(),
+                    stem: q.stem.trim().to_string(),
+                    options: parse_bridge_options(&q.options),
+                    complete: q.complete.or(Some(true)),
+                })
+                .collect();
+        }
+    }
+    if let Some(ref q_text) = req.question_text {
+        let trimmed = q_text.trim();
+        if !trimmed.is_empty() {
+            let page_opts = req
+                .options
+                .as_deref()
+                .map(parse_bridge_options)
+                .unwrap_or_default();
+            return vec![PageQuestion {
+                page_number: Some(1),
+                qtype: None,
+                stem: trimmed.to_string(),
+                options: page_opts,
+                complete: Some(true),
+            }];
+        }
+    }
+    Vec::new()
+}
+
+fn describe_miss_reason(reason: &str, detail_hint: &str) -> (&'static str, String) {
+    match reason {
+        "empty_index" => (
+            "empty_index",
+            "桌面本地题库为空或未启用任何题库".to_string(),
+        ),
+        "stem_not_found" => ("stem_not_found", "题库未收录此题".to_string()),
+        "options_mismatch" => (
+            "options_mismatch",
+            "题干已定位但页面选项与题库选项数量或文本不一致".to_string(),
+        ),
+        "incomplete_question" => (
+            "incomplete_question",
+            "页面仅提取到残缺题干或部分选项（可能被滚动截断）".to_string(),
+        ),
+        "bank_answer_conflict" => (
+            "bank_answer_conflict",
+            if detail_hint.is_empty() {
+                "多题库答案存在冲突".to_string()
+            } else {
+                format!("多题库答案冲突（{detail_hint}）")
+            },
+        ),
+        "empty_stem" => (
+            "empty_stem",
+            "当前页面未提取到有效题干文本（可能为纯图题）".to_string(),
+        ),
+        _ => (
+            "stem_not_found",
+            if detail_hint.is_empty() {
+                "本地题库未能精确命中".to_string()
+            } else {
+                detail_hint.to_string()
+            },
+        ),
+    }
+}
+
+fn format_question_block(stem: &str, options: &[PageOption]) -> String {
+    let mut lines = Vec::new();
+    let trimmed_stem = stem.trim();
+    if !trimmed_stem.is_empty() {
+        lines.push(trimmed_stem.to_string());
+    }
+    for o in options {
+        let t = o.text.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if o.letter.is_empty() {
+            lines.push(t.to_string());
+        } else {
+            lines.push(format!("{}. {}", o.letter, t));
+        }
+    }
+    lines.join("\n")
+}
+
+async fn handle_bridge_banks(
     State(state): State<BridgeAppState>,
     headers: HeaderMap,
-    Json(req): Json<BridgeSolveRequest>,
+    Query(query): Query<BanksSyncQuery>,
 ) -> Response {
     let origin = match verify_security(&headers, state.bound_port, true) {
         Ok(o) => o,
@@ -527,173 +741,554 @@ async fn handle_bridge_solve(
         return with_cors(e.into_response(), origin);
     }
 
+    let current_ver = state.with_db(get_banks_version);
+    if let Some(since) = query.since_version {
+        if since >= current_ver {
+            let (total_banks, total_questions) = state.with_db(|db| {
+                let enabled: Vec<_> = crate::banks::list_banks(db)
+                    .map(|l| l.into_iter().filter(|b| b.enabled).collect())
+                    .unwrap_or_default();
+                let q_sum: usize = enabled.iter().map(|b| b.total_count.max(0) as usize).sum();
+                (enabled.len(), q_sum)
+            });
+            return with_cors(
+                Json(BridgeBanksResponse {
+                    ok: true,
+                    banks_version: current_ver,
+                    unchanged: true,
+                    total_banks,
+                    total_questions,
+                    banks: Vec::new(),
+                })
+                .into_response(),
+                origin,
+            );
+        }
+    }
+
+    let res = state.with_db(load_enabled_banks_for_sync);
+    match res {
+        Ok(banks) => {
+            let total_banks = banks.len();
+            let total_questions: usize = banks.iter().map(|b| b.total_count).sum();
+            with_cors(
+                Json(BridgeBanksResponse {
+                    ok: true,
+                    banks_version: current_ver,
+                    unchanged: false,
+                    total_banks,
+                    total_questions,
+                    banks,
+                })
+                .into_response(),
+                origin,
+            )
+        }
+        Err(err) => with_cors(
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": err })),
+            )
+                .into_response(),
+            origin,
+        ),
+    }
+}
+
+async fn handle_bridge_banks_push(
+    State(state): State<BridgeAppState>,
+    headers: HeaderMap,
+    Json(req): Json<BridgeBankPushRequest>,
+) -> Response {
+    let origin = match verify_security(&headers, state.bound_port, true) {
+        Ok(o) => o,
+        Err(e) => return e.into_response(),
+    };
+    if let Err(e) = require_valid_token(&state, &headers) {
+        return with_cors(e.into_response(), origin);
+    }
+
+    let imported = match &*state.runtime {
+        BridgeRuntime::Tauri(app) => {
+            let db = app.state::<Database>();
+            let bank_svc = app.state::<BankService>();
+            import_pushed_bank(
+                &db,
+                &bank_svc,
+                req.id.as_deref(),
+                &req.name,
+                req.description.as_deref().unwrap_or(""),
+                req.questions,
+            )
+        }
+        #[cfg(test)]
+        BridgeRuntime::Test(t) => import_pushed_bank(
+            &t.db,
+            &t.bank_svc,
+            req.id.as_deref(),
+            &req.name,
+            req.description.as_deref().unwrap_or(""),
+            req.questions,
+        ),
+    };
+
+    match imported {
+        Ok((summary, inserted)) => {
+            let banks_version = state.with_db(|db| {
+                if inserted {
+                    let app_opt = state.app_handle();
+                    state.with_bridge(|b| b.notify_bank_updated(db, app_opt.as_ref()));
+                }
+                get_banks_version(db)
+            });
+            with_cors(
+                Json(json!({
+                    "ok": true,
+                    "inserted": inserted,
+                    "bankId": summary.id,
+                    "name": summary.name,
+                    "totalCount": summary.total_count,
+                    "banksVersion": banks_version
+                }))
+                .into_response(),
+                origin,
+            )
+        }
+        Err(err) => with_cors(
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": err })),
+            )
+                .into_response(),
+            origin,
+        ),
+    }
+}
+
+async fn handle_bridge_history(
+    State(state): State<BridgeAppState>,
+    headers: HeaderMap,
+    Query(query): Query<HistorySyncQuery>,
+) -> Response {
+    let origin = match verify_security(&headers, state.bound_port, true) {
+        Ok(o) => o,
+        Err(e) => return e.into_response(),
+    };
+    if let Err(e) = require_valid_token(&state, &headers) {
+        return with_cors(e.into_response(), origin);
+    }
+
+    let limit = query.limit.unwrap_or(50).clamp(1, 100);
+    let page_res = state.with_db(|db| list_solve_records(db, &HistoryFilter::default(), 0, limit));
+    match page_res {
+        Ok(page) => {
+            let items: Vec<BridgeHistoryItem> = page
+                .items
+                .into_iter()
+                .map(|r| {
+                    let reordered = r.bank_hits.iter().any(|h| h.reordered);
+                    let mapped_options: Vec<MappedOptionDetail> = r
+                        .bank_hits
+                        .iter()
+                        .flat_map(|h| h.mapped_options.clone())
+                        .collect();
+                    BridgeHistoryItem {
+                        id: r.id,
+                        created_at: r.created_at,
+                        trigger_source: r.trigger_source,
+                        layout: r.layout,
+                        result_source: r.result_source,
+                        status: r.status,
+                        qtype: r.qtype,
+                        question_text: r.question_text,
+                        options: r.options,
+                        answer: r.answer,
+                        reason: r.reason,
+                        display_model: r.display_model,
+                        used_backup: r.used_backup,
+                        total_duration_ms: r.total_duration_ms,
+                        reordered,
+                        mapped_options,
+                    }
+                })
+                .collect();
+            with_cors(
+                Json(BridgeHistoryResponse {
+                    ok: true,
+                    total: page.total,
+                    items,
+                })
+                .into_response(),
+                origin,
+            )
+        }
+        Err(err) => with_cors(
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": err })),
+            )
+                .into_response(),
+            origin,
+        ),
+    }
+}
+
+async fn handle_bridge_solve(
+    State(state): State<BridgeAppState>,
+    headers: HeaderMap,
+    Json(req): Json<BridgeSolveRequest>,
+) -> Response {
+    let origin = match verify_security(&headers, state.bound_port, true) {
+        Ok(o) => o,
+        Err(e) => return e.into_response(),
+    };
+    let (client_id, _) = match require_valid_token(&state, &headers) {
+        Ok(p) => p,
+        Err(e) => return with_cors(e.into_response(), origin),
+    };
+
     let start = Instant::now();
     let force_model = req.force_model.unwrap_or(false);
+    let effective_mode = if force_model {
+        "model_only".to_string()
+    } else if let Some(ref mode) = req.solve_mode {
+        normalize_solve_mode(mode).to_string()
+    } else {
+        state.with_bridge(|b| b.get_solve_mode())
+    };
     let forward_hud = state.with_bridge(|b| b.get_forward_hud());
 
-    // 路径 A：若提供了结构化题干/选项且未强制走模型，先走桌面 SQLite 高速题库匹配（0 Token 秒出）
-    if !force_model {
-        if let Some(ref q_text) = req.question_text {
-            let trimmed_q = q_text.trim();
-            if !trimmed_q.is_empty() {
-                let page_opts: Vec<PageOption> = req
-                    .options
-                    .clone()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, text)| PageOption {
-                        letter: char::from(b'A' + (i as u8).min(25)).to_string(),
-                        text,
-                    })
-                    .collect();
-                let pq = PageQuestion {
-                    page_number: Some(1),
-                    qtype: None,
-                    stem: trimmed_q.to_string(),
-                    options: page_opts,
-                    complete: Some(true),
-                };
-                let matched = match &*state.runtime {
-                    BridgeRuntime::Tauri(app) => {
-                        let db = app.state::<Database>();
-                        let bank_svc = app.state::<BankService>();
-                        bank_svc.match_live(
-                            &db,
-                            &pq,
-                            &MatchOptions {
-                                ocr_tolerance: true,
-                                resolve_conflict_by_priority: false,
-                            },
-                        )
+    let page_questions = build_page_questions_from_request(&req);
+    let mut pre_bank_hits: Vec<BankHitRecord> = Vec::new();
+    let mut primary_miss_reason: Option<String> = None;
+    let mut primary_miss_detail: Option<String> = None;
+    let mut conflict_notes: Vec<String> = Vec::new();
+
+    // 路径 A：非 model_only 且提供了结构化题干/选项时，优先走桌面 SQLite 高速题库匹配（支持单题与同屏多题）
+    if effective_mode != "model_only" && !page_questions.is_empty() {
+        let match_opts = MatchOptions {
+            ocr_tolerance: true,
+            resolve_conflict_by_priority: false,
+        };
+        for (idx, pq) in page_questions.iter().enumerate() {
+            let page_no = pq.page_number.unwrap_or((idx + 1) as i32);
+            let matched = match &*state.runtime {
+                BridgeRuntime::Tauri(app) => {
+                    let db = app.state::<Database>();
+                    let bank_svc = app.state::<BankService>();
+                    bank_svc.match_live(&db, pq, &match_opts)
+                }
+                #[cfg(test)]
+                BridgeRuntime::Test(t) => t.bank_svc.match_live(&t.db, pq, &match_opts),
+            };
+            match matched {
+                Ok(res) if res.status == "hit" => {
+                    if let Some(mapped) = res.mapped {
+                        let bq = res.bank_question;
+                        let qtype = res
+                            .qtype
+                            .or_else(|| pq.qtype.clone())
+                            .unwrap_or_else(|| "单选题".to_string());
+                        pre_bank_hits.push(BankHitRecord {
+                            page_number: page_no,
+                            bank_id: res.bank_id.unwrap_or_default(),
+                            bank_name: res.bank_name.unwrap_or_else(|| "本地题库".to_string()),
+                            question_id: bq.as_ref().and_then(|x| x.id),
+                            reordered: mapped.reordered,
+                            mapped_options: mapped.mapped_options,
+                            qtype,
+                            answer_display: mapped.answer_display,
+                            multi_token: mapped.multi_token,
+                            single_answer_only: mapped.single_answer_only,
+                            qa_answer: mapped.qa_answer,
+                            explanation: bq
+                                .as_ref()
+                                .map(|x| x.explanation.clone())
+                                .unwrap_or_default(),
+                            prompt: pq.stem.clone(),
+                            options: pq
+                                .options
+                                .iter()
+                                .map(|o| {
+                                    if o.letter.is_empty() {
+                                        o.text.clone()
+                                    } else {
+                                        format!("{}. {}", o.letter, o.text)
+                                    }
+                                })
+                                .collect(),
+                        });
                     }
-                    #[cfg(test)]
-                    BridgeRuntime::Test(t) => t.bank_svc.match_live(
-                        &t.db,
-                        &pq,
-                        &MatchOptions {
-                            ocr_tolerance: true,
-                            resolve_conflict_by_priority: false,
-                        },
-                    ),
-                };
-
-                if let Ok(res) = matched {
-                    if res.status == "hit" {
-                        if let Some(mapped) = res.mapped {
-                            let record_id = uuid::Uuid::new_v4().to_string();
-                            let bq = res.bank_question;
-                            let bank_name =
-                                res.bank_name.unwrap_or_else(|| "本地题库".to_string());
-                            let qtype = res.qtype.unwrap_or_else(|| "单选题".to_string());
-                            let explanation =
-                                bq.as_ref().map(|x| x.explanation.clone()).unwrap_or_default();
-                            let reason = if explanation.is_empty() {
-                                format!("命中桌面本地题库「{bank_name}」")
-                            } else {
-                                format!("命中桌面本地题库「{bank_name}」\n{explanation}")
-                            };
-                            let total_ms = start.elapsed().as_millis() as i64;
-                            let opts_vec = req.options.clone().unwrap_or_default();
-
-                            let hit_rec = BankHitRecord {
-                                page_number: 1,
-                                bank_id: res.bank_id.unwrap_or_default(),
-                                bank_name: bank_name.clone(),
-                                question_id: bq.as_ref().and_then(|x| x.id),
-                                reordered: mapped.reordered,
-                                qtype: qtype.clone(),
-                                answer_display: mapped.answer_display.clone(),
-                                multi_token: mapped.multi_token.clone(),
-                                single_answer_only: mapped.single_answer_only.clone(),
-                                qa_answer: mapped.qa_answer.clone(),
-                                explanation,
-                                prompt: trimmed_q.to_string(),
-                                options: opts_vec.clone(),
-                            };
-
-                            let _ = state.with_db(|db| {
-                                insert_pending_solve_record(
-                                    db,
-                                    &PendingSolveInsert {
-                                        id: record_id.clone(),
-                                        trigger_source: "bridge".to_string(),
-                                        layout: "single".to_string(),
-                                        screenshot_path: None,
-                                        thumb_path: None,
-                                        image_dhash: None,
-                                        ocr_text: trimmed_q.to_string(),
-                                    },
-                                )?;
-                                finalize_solve_record(
-                                    db,
-                                    &FinalizeSolveUpdate {
-                                        id: record_id.clone(),
-                                        layout: "single".to_string(),
-                                        result_source: "bank".to_string(),
-                                        status: "done".to_string(),
-                                        ocr_text: trimmed_q.to_string(),
-                                        qtype: qtype.clone(),
-                                        question_text: trimmed_q.to_string(),
-                                        options: opts_vec,
-                                        answer: mapped.single_answer_only.clone(),
-                                        reason: reason.clone(),
-                                        raw_output: String::new(),
-                                        bank_hits: vec![hit_rec],
-                                        display_model: "本地题库".to_string(),
-                                        used_backup: false,
-                                        total_duration_ms: total_ms,
-                                    },
-                                )
-                            });
-
-                            if forward_hud {
-                                state.push_hud(
-                                    &HudDisplayPayload {
-                                        request_id: None,
-                                        record_id: Some(record_id.clone()),
-                                        status: "done".to_string(),
-                                        answer: mapped.single_answer_only.clone(),
-                                        qtype: qtype.clone(),
-                                        source_label: "插件代理 · 本地题库".to_string(),
-                                        model: "本地题库".to_string(),
-                                        reason: reason.clone(),
-                                        question: trimmed_q.to_string(),
-                                        latency_ms: total_ms.max(0) as u64,
-                                        timestamp: Utc::now().timestamp_millis(),
-                                        used_backup: Some(false),
-                                    },
-                                    true,
-                                    Some(&req.request_id),
-                                );
-                            }
-
-                            return with_cors(
-                                Json(json!({
-                                    "ok": true,
-                                    "requestId": req.request_id,
-                                    "recordId": record_id,
-                                    "source": "bank",
-                                    "answer": mapped.single_answer_only,
-                                    "qtype": qtype,
-                                    "reason": reason,
-                                    "question": trimmed_q,
-                                    "displayModel": "本地题库",
-                                    "usedBackup": false,
-                                    "latencyMs": total_ms
-                                }))
-                                .into_response(),
-                                origin,
-                            );
-                        }
+                }
+                Ok(res) if res.status == "conflict" => {
+                    let hint = res
+                        .candidates
+                        .iter()
+                        .map(|c| format!("{}({})", c.bank_name, c.answer))
+                        .collect::<Vec<_>>()
+                        .join(" vs ");
+                    let (code, detail) = describe_miss_reason("bank_answer_conflict", &hint);
+                    if primary_miss_reason.is_none() {
+                        primary_miss_reason = Some(code.to_string());
+                        primary_miss_detail = Some(detail.clone());
+                    }
+                    conflict_notes.push(format!("第{page_no}题{detail}"));
+                }
+                Ok(res) => {
+                    let raw_reason = res.reason.as_deref().unwrap_or("stem_not_found");
+                    let (code, detail) = describe_miss_reason(raw_reason, "");
+                    if primary_miss_reason.is_none() {
+                        primary_miss_reason = Some(code.to_string());
+                        primary_miss_detail = Some(detail);
+                    }
+                }
+                Err(_) => {
+                    if primary_miss_reason.is_none() {
+                        primary_miss_reason = Some("empty_index".to_string());
+                        primary_miss_detail = Some("桌面题库查询失败".to_string());
                     }
                 }
             }
         }
+
+        // 情形 1A：全部题目均精确命中桌面题库 -> 0 Token 秒出
+        if pre_bank_hits.len() == page_questions.len() {
+            let record_id = uuid::Uuid::new_v4().to_string();
+            let is_multi = pre_bank_hits.len() > 1 || req.layout.as_deref() == Some("multi");
+            let total_ms = start.elapsed().as_millis() as i64;
+            let now_ts = Utc::now().timestamp_millis();
+
+            let (answer, qtype, reason, question_text, options_vec, bank_name) = if is_multi
+                && pre_bank_hits.len() > 1
+            {
+                let ans = pre_bank_hits
+                    .iter()
+                    .map(|h| format!("{}:{}", h.page_number, h.multi_token))
+                    .collect::<Vec<_>>()
+                    .join("  ");
+                let rsn = pre_bank_hits
+                    .iter()
+                    .map(|h| {
+                        format!(
+                            "{}: 命中桌面题库「{}」{}{}",
+                            h.page_number,
+                            h.bank_name,
+                            if h.reordered { "（选项换序已重映射）" } else { "" },
+                            if h.explanation.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" · {}", h.explanation)
+                            }
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let qt_text = pre_bank_hits
+                    .iter()
+                    .map(|h| format!("{}. {}", h.page_number, h.prompt))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let bname = pre_bank_hits[0].bank_name.clone();
+                (
+                    ans,
+                    format!("同屏多题({}道)", pre_bank_hits.len()),
+                    rsn,
+                    qt_text,
+                    Vec::new(),
+                    bname,
+                )
+            } else {
+                let hit = &pre_bank_hits[0];
+                let mut rsn = format!(
+                    "命中桌面本地题库「{}」{}",
+                    hit.bank_name,
+                    if hit.reordered {
+                        "（已按当前页面选项顺序重映射字母）"
+                    } else {
+                        ""
+                    }
+                );
+                if !hit.explanation.is_empty() {
+                    rsn.push('\n');
+                    rsn.push_str(&hit.explanation);
+                }
+                let q_block = format_question_block(&page_questions[0].stem, &page_questions[0].options);
+                (
+                    hit.single_answer_only.clone(),
+                    hit.qtype.clone(),
+                    rsn,
+                    q_block,
+                    hit.options.clone(),
+                    hit.bank_name.clone(),
+                )
+            };
+
+            let reordered = pre_bank_hits.iter().any(|h| h.reordered);
+            let mapped_options: Vec<MappedOptionDetail> = pre_bank_hits
+                .iter()
+                .flat_map(|h| h.mapped_options.clone())
+                .collect();
+
+            let _ = state.with_db(|db| {
+                insert_pending_solve_record(
+                    db,
+                    &PendingSolveInsert {
+                        id: record_id.clone(),
+                        trigger_source: "bridge".to_string(),
+                        layout: if is_multi { "multi" } else { "single" }.to_string(),
+                        screenshot_path: None,
+                        thumb_path: None,
+                        image_dhash: None,
+                        ocr_text: question_text.clone(),
+                    },
+                )?;
+                finalize_solve_record(
+                    db,
+                    &FinalizeSolveUpdate {
+                        id: record_id.clone(),
+                        layout: if is_multi { "multi" } else { "single" }.to_string(),
+                        result_source: "bank".to_string(),
+                        status: "done".to_string(),
+                        ocr_text: question_text.clone(),
+                        qtype: qtype.clone(),
+                        question_text: question_text.clone(),
+                        options: options_vec.clone(),
+                        answer: answer.clone(),
+                        reason: reason.clone(),
+                        raw_output: String::new(),
+                        bank_hits: pre_bank_hits.clone(),
+                        display_model: "本地题库".to_string(),
+                        used_backup: false,
+                        total_duration_ms: total_ms,
+                    },
+                )
+            });
+
+            if forward_hud {
+                state.push_hud(
+                    &HudDisplayPayload {
+                        request_id: None,
+                        record_id: Some(record_id.clone()),
+                        status: "done".to_string(),
+                        answer: answer.clone(),
+                        qtype: qtype.clone(),
+                        source_label: "插件代理 · 本地题库".to_string(),
+                        model: "本地题库".to_string(),
+                        reason: reason.clone(),
+                        question: question_text.clone(),
+                        latency_ms: total_ms.max(0) as u64,
+                        timestamp: now_ts,
+                        used_backup: Some(false),
+                    },
+                    true,
+                    Some(&req.request_id),
+                );
+            }
+
+            state.with_bridge(|b| {
+                b.notify_solve_synced(&BridgeSolveSyncedEvent {
+                    record_id: record_id.clone(),
+                    origin_client_id: Some(client_id.clone()),
+                    trigger_source: "bridge".to_string(),
+                    result_source: "bank".to_string(),
+                    status: "done".to_string(),
+                    qtype: qtype.clone(),
+                    question_text: question_text.clone(),
+                    options: options_vec,
+                    answer: answer.clone(),
+                    reason: reason.clone(),
+                    display_model: "本地题库".to_string(),
+                    used_backup: false,
+                    duration_ms: total_ms,
+                    reordered,
+                    mapped_options: mapped_options.clone(),
+                    timestamp: now_ts,
+                });
+            });
+
+            return with_cors(
+                Json(json!({
+                    "ok": true,
+                    "requestId": req.request_id,
+                    "recordId": record_id,
+                    "source": "bank",
+                    "answer": answer,
+                    "qtype": qtype,
+                    "reason": reason,
+                    "question": question_text,
+                    "displayModel": "本地题库",
+                    "usedBackup": false,
+                    "latencyMs": total_ms,
+                    "reordered": reordered,
+                    "mappedOptions": mapped_options,
+                    "bankName": bank_name
+                }))
+                .into_response(),
+                origin,
+            );
+        }
     }
 
-    // 路径 B：基于插件传来的题目截图，直接复用 M4 三级混合识题流水线（本地题库 + M3 VLM 流式容灾 + 自动落库与遥测）
-    let Some(img_data_url) = req.image_data_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+    // 情形 1B：仅题库模式（bank_only）严格绝不调用大模型，直接返回清晰诊断信息
+    if effective_mode == "bank_only" {
+        let total_ms = start.elapsed().as_millis() as i64;
+        let (miss_code, miss_detail) = if let (Some(code), Some(detail)) =
+            (primary_miss_reason.clone(), primary_miss_detail.clone())
+        {
+            (code, detail)
+        } else {
+            let (c, d) = describe_miss_reason("empty_stem", "");
+            (c.to_string(), d)
+        };
+
+        let partial_answer = if !pre_bank_hits.is_empty() {
+            pre_bank_hits
+                .iter()
+                .map(|h| format!("{}:{}", h.page_number, h.multi_token))
+                .collect::<Vec<_>>()
+                .join("  ")
+        } else {
+            String::new()
+        };
+        let mapped_options: Vec<MappedOptionDetail> = pre_bank_hits
+            .iter()
+            .flat_map(|h| h.mapped_options.clone())
+            .collect();
+        let reordered = pre_bank_hits.iter().any(|h| h.reordered);
+        let q_preview = page_questions
+            .first()
+            .map(|pq| format_question_block(&pq.stem, &pq.options))
+            .unwrap_or_default();
+
+        return with_cors(
+            Json(json!({
+                "ok": true,
+                "requestId": req.request_id,
+                "source": "miss",
+                "answer": partial_answer,
+                "qtype": if pre_bank_hits.is_empty() { "仅题库未命中" } else { "仅题库部分命中" },
+                "reason": format!("仅题库模式未命中全部题目（{miss_detail}），未调用大模型。"),
+                "question": q_preview,
+                "displayModel": "仅题库模式",
+                "usedBackup": false,
+                "latencyMs": total_ms,
+                "reordered": reordered,
+                "mappedOptions": mapped_options,
+                "missReason": miss_code,
+                "missDetail": miss_detail
+            }))
+            .into_response(),
+            origin,
+        );
+    }
+
+    // 路径 B：hybrid 未全命中或 model_only，基于插件传来的题目截图复用 M4 三级混合识题流水线（含容灾与遥测）
+    let Some(img_data_url) = req
+        .image_data_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
         return with_cors(
             (
                 StatusCode::BAD_REQUEST,
@@ -751,7 +1346,7 @@ async fn handle_bridge_solve(
     let (_cancel_tx, mut cancel_rx) = watch::channel(false);
     let run_opts = SolveRunOptions {
         trigger_source: "bridge".to_string(),
-        force_model,
+        force_model: effective_mode == "model_only",
         provider_id_override: None,
         model_id_override: None,
         effort_override: None,
@@ -799,27 +1394,118 @@ async fn handle_bridge_solve(
     };
 
     match done_res {
-        Ok(done) => {
+        Ok(mut done) => {
+            // 若同屏多题在步骤 1 存在插件结构化选项的题库部分命中，强采题库命中题并与模型结果合并
+            if effective_mode == "hybrid"
+                && !pre_bank_hits.is_empty()
+                && done.record.result_source != "bank"
+            {
+                let merged = merge_partial_bank_and_model(
+                    &pre_bank_hits,
+                    &ParsedAnswerSummary {
+                        answer: done.record.answer.clone(),
+                        qtype: done.record.qtype.clone(),
+                        reason: done.record.reason.clone(),
+                        question: done.record.question_text.clone(),
+                        raw: String::new(),
+                    },
+                );
+                done.record.answer = merged.answer;
+                done.record.qtype = merged.qtype;
+                done.record.reason = merged.reason;
+                done.record.result_source = "hybrid".to_string();
+                if !done.record.display_model.starts_with("题库+") {
+                    done.record.display_model = format!("题库+{}", done.record.display_model);
+                }
+                done.record.bank_hits = pre_bank_hits.clone();
+                done.hud_payload.answer = done.record.answer.clone();
+                done.hud_payload.qtype = done.record.qtype.clone();
+                done.hud_payload.reason = done.record.reason.clone();
+                done.hud_payload.model = done.record.display_model.clone();
+                let _ = state.with_db(|db| {
+                    finalize_solve_record(
+                        db,
+                        &FinalizeSolveUpdate {
+                            id: done.record.id.clone(),
+                            layout: done.record.layout.clone(),
+                            result_source: done.record.result_source.clone(),
+                            status: done.record.status.clone(),
+                            ocr_text: String::new(),
+                            qtype: done.record.qtype.clone(),
+                            question_text: done.record.question_text.clone(),
+                            options: done.record.options.clone(),
+                            answer: done.record.answer.clone(),
+                            reason: done.record.reason.clone(),
+                            raw_output: String::new(),
+                            bank_hits: done.record.bank_hits.clone(),
+                            display_model: done.record.display_model.clone(),
+                            used_backup: done.record.used_backup,
+                            total_duration_ms: done.record.total_duration_ms,
+                        },
+                    )
+                });
+            }
+
+            let reordered = done.record.bank_hits.iter().any(|h| h.reordered);
+            let mapped_options: Vec<MappedOptionDetail> = done
+                .record
+                .bank_hits
+                .iter()
+                .flat_map(|h| h.mapped_options.clone())
+                .collect();
+
             if forward_hud {
                 state.push_hud(&done.hud_payload, true, Some(&req.request_id));
             }
-            with_cors(
-                Json(json!({
-                    "ok": true,
-                    "requestId": req.request_id,
-                    "recordId": done.record.id,
-                    "source": done.record.result_source,
-                    "answer": done.record.answer,
-                    "qtype": done.record.qtype,
-                    "reason": done.record.reason,
-                    "question": done.record.question_text,
-                    "displayModel": done.record.display_model,
-                    "usedBackup": done.record.used_backup,
-                    "latencyMs": done.record.total_duration_ms
-                }))
-                .into_response(),
-                origin,
-            )
+
+            state.with_bridge(|b| {
+                b.notify_solve_synced(&BridgeSolveSyncedEvent {
+                    record_id: done.record.id.clone(),
+                    origin_client_id: Some(client_id.clone()),
+                    trigger_source: done.record.trigger_source.clone(),
+                    result_source: done.record.result_source.clone(),
+                    status: done.record.status.clone(),
+                    qtype: done.record.qtype.clone(),
+                    question_text: done.record.question_text.clone(),
+                    options: done.record.options.clone(),
+                    answer: done.record.answer.clone(),
+                    reason: done.record.reason.clone(),
+                    display_model: done.record.display_model.clone(),
+                    used_backup: done.record.used_backup,
+                    duration_ms: done.record.total_duration_ms,
+                    reordered,
+                    mapped_options: mapped_options.clone(),
+                    timestamp: done.record.created_at,
+                });
+            });
+
+            let mut resp_obj = json!({
+                "ok": true,
+                "requestId": req.request_id,
+                "recordId": done.record.id,
+                "source": done.record.result_source,
+                "answer": done.record.answer,
+                "qtype": done.record.qtype,
+                "reason": done.record.reason,
+                "question": done.record.question_text,
+                "displayModel": done.record.display_model,
+                "usedBackup": done.record.used_backup,
+                "latencyMs": done.record.total_duration_ms,
+                "reordered": reordered,
+                "mappedOptions": mapped_options
+            });
+            if effective_mode == "hybrid" && done.record.result_source != "bank" {
+                if let Some(code) = primary_miss_reason {
+                    resp_obj["missReason"] = json!(code);
+                }
+                if let Some(detail) = primary_miss_detail {
+                    resp_obj["missDetail"] = json!(detail);
+                } else if !conflict_notes.is_empty() {
+                    resp_obj["missDetail"] = json!(conflict_notes.join("；"));
+                }
+            }
+
+            with_cors(Json(resp_obj).into_response(), origin)
         }
         Err(err) => with_cors(
             (
@@ -841,21 +1527,65 @@ async fn handle_bridge_report(
         Ok(o) => o,
         Err(e) => return e.into_response(),
     };
-    if let Err(e) = require_valid_token(&state, &headers) {
-        return with_cors(e.into_response(), origin);
-    }
+    let (client_id, _) = match require_valid_token(&state, &headers) {
+        Ok(p) => p,
+        Err(e) => return with_cors(e.into_response(), origin),
+    };
 
     let forward_hud = state.with_bridge(|b| b.get_forward_hud());
     let answer = req.answer.unwrap_or_default();
     let reason = req.reason.unwrap_or_default();
     let question = req.question_text.unwrap_or_default();
+    let options_vec = req
+        .options
+        .as_deref()
+        .map(flatten_bridge_option_texts)
+        .unwrap_or_default();
+    let qtype = req
+        .qtype
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "扩展回流".to_string());
     let model = req.display_model.unwrap_or_else(|| "浏览器扩展".to_string());
+    let result_source = req
+        .result_source
+        .filter(|s| matches!(s.as_str(), "bank" | "model" | "hybrid" | "miss" | "error"))
+        .unwrap_or_else(|| {
+            if model.contains("题库+") {
+                "hybrid".to_string()
+            } else if model.contains("题库") {
+                "bank".to_string()
+            } else {
+                "model".to_string()
+            }
+        });
+    let reordered = req.reordered.unwrap_or(false);
+    let mapped_options = req.mapped_options.unwrap_or_default();
     let duration_ms = req.duration_ms.unwrap_or(0);
     let ts = req.timestamp.unwrap_or_else(|| Utc::now().timestamp_millis());
 
     let mut saved_record_id = None;
     if req.status == "done" && !answer.trim().is_empty() {
         let rid = uuid::Uuid::new_v4().to_string();
+        let bank_hits = if !mapped_options.is_empty() || reordered {
+            vec![BankHitRecord {
+                page_number: 1,
+                bank_id: String::new(),
+                bank_name: model.clone(),
+                question_id: None,
+                reordered,
+                mapped_options: mapped_options.clone(),
+                qtype: qtype.clone(),
+                answer_display: answer.clone(),
+                multi_token: answer.clone(),
+                single_answer_only: answer.clone(),
+                qa_answer: answer.clone(),
+                explanation: reason.clone(),
+                prompt: question.clone(),
+                options: options_vec.clone(),
+            }]
+        } else {
+            Vec::new()
+        };
         let _ = state.with_db(|db| {
             insert_pending_solve_record(
                 db,
@@ -874,23 +1604,44 @@ async fn handle_bridge_report(
                 &FinalizeSolveUpdate {
                     id: rid.clone(),
                     layout: "single".to_string(),
-                    result_source: if model.contains("题库") { "bank" } else { "model" }.to_string(),
+                    result_source: result_source.clone(),
                     status: "done".to_string(),
                     ocr_text: String::new(),
-                    qtype: "扩展回流".to_string(),
+                    qtype: qtype.clone(),
                     question_text: question.clone(),
-                    options: Vec::new(),
+                    options: options_vec.clone(),
                     answer: answer.clone(),
                     reason: reason.clone(),
                     raw_output: String::new(),
-                    bank_hits: Vec::new(),
+                    bank_hits,
                     display_model: model.clone(),
                     used_backup: false,
                     total_duration_ms: duration_ms as i64,
                 },
             )
         });
-        saved_record_id = Some(rid);
+        saved_record_id = Some(rid.clone());
+
+        state.with_bridge(|b| {
+            b.notify_solve_synced(&BridgeSolveSyncedEvent {
+                record_id: rid,
+                origin_client_id: Some(client_id),
+                trigger_source: "bridge".to_string(),
+                result_source,
+                status: "done".to_string(),
+                qtype: qtype.clone(),
+                question_text: question.clone(),
+                options: options_vec,
+                answer: answer.clone(),
+                reason: reason.clone(),
+                display_model: model.clone(),
+                used_backup: false,
+                duration_ms: duration_ms as i64,
+                reordered,
+                mapped_options,
+                timestamp: ts,
+            });
+        });
     }
 
     if forward_hud && (req.status == "done" || req.status == "error") {
@@ -900,7 +1651,7 @@ async fn handle_bridge_report(
                 record_id: saved_record_id.clone(),
                 status: req.status,
                 answer,
-                qtype: "插件回流".to_string(),
+                qtype,
                 source_label: format!("扩展 · {model}"),
                 model,
                 reason,
@@ -1143,6 +1894,9 @@ pub fn build_bridge_router(state: BridgeAppState) -> Router {
         .route("/bridge/health", get(handle_bridge_health).options(handle_options))
         .route("/bridge/pair", post(handle_bridge_pair).options(handle_options))
         .route("/bridge/config", get(handle_bridge_config).options(handle_options))
+        .route("/bridge/banks", get(handle_bridge_banks).options(handle_options))
+        .route("/bridge/banks/push", post(handle_bridge_banks_push).options(handle_options))
+        .route("/bridge/history", get(handle_bridge_history).options(handle_options))
         .route("/bridge/events", get(handle_bridge_events).options(handle_options))
         .route("/bridge/solve", post(handle_bridge_solve).options(handle_options))
         .route("/bridge/report", post(handle_bridge_report).options(handle_options))
@@ -1256,6 +2010,15 @@ mod tests {
                 secrets,
                 http_client: build_http_client(),
                 policy: FailoverPolicy::default(),
+                receiver_status: Some(BridgeReceiverStatus {
+                    running: true,
+                    port: 18765,
+                    lan_url: "http://192.168.1.20:18765".to_string(),
+                    public_url: String::new(),
+                    answer_url: "http://127.0.0.1:18765/answer".to_string(),
+                    online_clients: 1,
+                    push_recommended: true,
+                }),
             })),
             bound_port: port,
         };
@@ -1551,6 +2314,323 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(after_revoke.status(), StatusCode::UNAUTHORIZED);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn m8_structured_options_bank_only_zero_model_and_full_sync_contracts() {
+        let (port, db, bank_svc, bridge_svc, tmp) = spawn_test_bridge().await;
+        let client = build_http_client();
+        let base = format!("http://127.0.0.1:{port}");
+        let ext_origin = "chrome-extension://lucidm8synctestid";
+        let nonce = bridge_svc.active_pair_nonce();
+
+        // 1. 普通网页 Origin 访问新增全量同步路由必须全部 403 拒绝
+        for path in ["/bridge/banks", "/bridge/history"] {
+            let blocked = client
+                .get(format!("{base}{path}"))
+                .header("Origin", "https://attacker.example.com")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(blocked.status(), StatusCode::FORBIDDEN, "网页 Origin 应被 {path} 拒绝");
+        }
+        let blocked_push = client
+            .post(format!("{base}/bridge/banks/push"))
+            .header("Origin", "https://attacker.example.com")
+            .json(&json!({ "name": "恶意库", "questions": [] }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(blocked_push.status(), StatusCode::FORBIDDEN);
+
+        // 2. 配对并验证 GET /bridge/config 包含 receiver、solveMode、banksVersion 且绝不含明文 apiKey
+        let pair_json: BridgePairResponse = client
+            .post(format!("{base}/bridge/pair"))
+            .header("Origin", ext_origin)
+            .json(&json!({
+                "pairNonce": nonce,
+                "extensionId": "lucidm8synctestid",
+                "browserName": "Google Chrome"
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+
+        let cfg_text = client
+            .get(format!("{base}/bridge/config"))
+            .header("Origin", ext_origin)
+            .header(BRIDGE_TOKEN_HEADER, &pair_json.bridge_token)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(!cfg_text.contains("sk-qwen-top-secret-key-999"));
+        assert!(!cfg_text.contains("apiKey"));
+        let cfg_val: Value = serde_json::from_str(&cfg_text).unwrap();
+        assert_eq!(cfg_val["solveMode"], "hybrid");
+        assert_eq!(cfg_val["receiver"]["running"], true);
+        assert_eq!(cfg_val["receiver"]["answerUrl"], "http://127.0.0.1:18765/answer");
+        assert_eq!(cfg_val["receiver"]["onlineClients"], 1);
+
+        // 3. 写入含 A./B. 前缀与 E/F 选项的题库，验证 /bridge/banks 全量 + sinceVersion 增量契约
+        let bank = create_empty_bank(&db, "M8 同步测试题库", "同步测试").unwrap();
+        upsert_question(
+            &db,
+            &bank_svc,
+            &UpsertQuestionPayload {
+                id: None,
+                bank_id: bank.id.clone(),
+                seq_no: Some("1".into()),
+                qtype: "单选题".into(),
+                category: None,
+                prompt: "双列网格测试题：CSS 中 flex: 1 等价于？".into(),
+                options: vec![
+                    "A. 1 1 0%".into(),
+                    "B. 1 0 auto".into(),
+                    "C. 0 1 auto".into(),
+                    "D. 1 1 auto".into(),
+                ],
+                answer: "A".into(),
+                explanation: Some("flex: 1 展开为 1 1 0%".into()),
+            },
+        )
+        .unwrap();
+        upsert_question(
+            &db,
+            &bank_svc,
+            &UpsertQuestionPayload {
+                id: None,
+                bank_id: bank.id,
+                seq_no: Some("2".into()),
+                qtype: "多选题".into(),
+                category: None,
+                prompt: "六选项测试：以下哪些属于浏览器存储？".into(),
+                options: vec![
+                    "A. localStorage".into(),
+                    "B. sessionStorage".into(),
+                    "C. IndexedDB".into(),
+                    "D. Cookie".into(),
+                    "E. Cache Storage".into(),
+                    "F. WebSocket".into(),
+                ],
+                answer: "ACE".into(),
+                explanation: Some("WebSocket 是通信协议".into()),
+            },
+        )
+        .unwrap();
+
+        let banks_resp: Value = client
+            .get(format!("{base}/bridge/banks"))
+            .header("Origin", ext_origin)
+            .header(BRIDGE_TOKEN_HEADER, &pair_json.bridge_token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(banks_resp["ok"], true);
+        assert_eq!(banks_resp["unchanged"], false);
+        assert_eq!(banks_resp["totalBanks"], 1);
+        assert_eq!(banks_resp["totalQuestions"], 2);
+        let ver1 = banks_resp["banksVersion"].as_i64().unwrap();
+
+        let unchanged_resp: Value = client
+            .get(format!("{base}/bridge/banks?sinceVersion={ver1}"))
+            .header("Origin", ext_origin)
+            .header(BRIDGE_TOKEN_HEADER, &pair_json.bridge_token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(unchanged_resp["unchanged"], true);
+        assert_eq!(unchanged_resp["banks"].as_array().unwrap().len(), 0);
+
+        // 4. 测试 POST /bridge/banks/push 推送新库 -> 版本递增并立即可同步
+        let push_resp: Value = client
+            .post(format!("{base}/bridge/banks/push"))
+            .header("Origin", ext_origin)
+            .header(BRIDGE_TOKEN_HEADER, &pair_json.bridge_token)
+            .json(&json!({
+                "name": "插件推送本地题库",
+                "questions": [{
+                    "number": "1",
+                    "type": "判断题",
+                    "prompt": "HTTPS 使用 TLS 加密传输。",
+                    "options": [],
+                    "answer": "正确",
+                    "explanation": "HTTPS = HTTP + TLS"
+                }]
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(push_resp["ok"], true);
+        assert_eq!(push_resp["inserted"], true);
+        assert!(push_resp["banksVersion"].as_i64().unwrap() > ver1);
+
+        // 5. 建立 SSE 监听 solve_synced，然后测试乱序双列结构化选项 {C, A, D, B} 透传绝不按索引重编
+        let sse_resp = client
+            .get(format!("{base}/bridge/events"))
+            .header("Origin", ext_origin)
+            .header(BRIDGE_TOKEN_HEADER, &pair_json.bridge_token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(sse_resp.status(), StatusCode::OK);
+        let mut sse_stream = sse_resp.bytes_stream();
+        let _ = tokio::time::timeout(Duration::from_secs(2), sse_stream.next()).await;
+
+        let grid_solve: Value = client
+            .post(format!("{base}/bridge/solve"))
+            .header("Origin", ext_origin)
+            .header(BRIDGE_TOKEN_HEADER, &pair_json.bridge_token)
+            .json(&json!({
+                "requestId": "m8-grid-1",
+                "questionText": "双列网格测试题：CSS 中 flex: 1 等价于？",
+                "options": [
+                    { "letter": "C", "text": "1 1 0%" },
+                    { "letter": "A", "text": "1 1 auto" },
+                    { "letter": "D", "text": "0 1 auto" },
+                    { "letter": "B", "text": "1 0 auto" }
+                ],
+                "layout": "single",
+                "solveMode": "hybrid"
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(grid_solve["ok"], true);
+        assert_eq!(grid_solve["source"], "bank");
+        assert!(grid_solve["answer"].as_str().unwrap().starts_with("C"));
+        assert_eq!(grid_solve["reordered"], true);
+        assert_eq!(grid_solve["mappedOptions"][0]["pageLetter"], "C");
+        assert_eq!(grid_solve["mappedOptions"][0]["bankLetter"], "A");
+        assert_eq!(grid_solve["mappedOptions"][0]["text"], "1 1 0%");
+
+        // 验证 SSE 实时收到 solve_synced 事件
+        let mut saw_solve_synced = false;
+        let _ = tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(Ok(chunk)) = sse_stream.next().await {
+                let s = String::from_utf8_lossy(&chunk);
+                if s.contains("solve_synced") && s.contains("1 1 0%") {
+                    saw_solve_synced = true;
+                    break;
+                }
+            }
+        })
+        .await;
+        assert!(saw_solve_synced, "SSE 应实时下发 solve_synced 事件");
+
+        // 6. 验证多题透传 questions[] 含 E/F 选项全部 0 Token 命中桌面题库
+        let multi_solve: Value = client
+            .post(format!("{base}/bridge/solve"))
+            .header("Origin", ext_origin)
+            .header(BRIDGE_TOKEN_HEADER, &pair_json.bridge_token)
+            .json(&json!({
+                "requestId": "m8-multi-1",
+                "layout": "multi",
+                "solveMode": "hybrid",
+                "questions": [
+                    {
+                        "pageNumber": 1,
+                        "type": "单选题",
+                        "stem": "双列网格测试题：CSS 中 flex: 1 等价于？",
+                        "options": [
+                            { "letter": "D", "text": "1 1 0%" },
+                            { "letter": "A", "text": "1 0 auto" },
+                            { "letter": "B", "text": "0 1 auto" },
+                            { "letter": "C", "text": "1 1 auto" }
+                        ]
+                    },
+                    {
+                        "pageNumber": 2,
+                        "type": "多选题",
+                        "stem": "六选项测试：以下哪些属于浏览器存储？",
+                        "options": [
+                            { "letter": "F", "text": "localStorage" },
+                            { "letter": "B", "text": "sessionStorage" },
+                            { "letter": "E", "text": "IndexedDB" },
+                            { "letter": "D", "text": "Cookie" },
+                            { "letter": "A", "text": "Cache Storage" },
+                            { "letter": "C", "text": "WebSocket" }
+                        ]
+                    }
+                ]
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(multi_solve["source"], "bank");
+        assert_eq!(multi_solve["answer"], "1:D  2:AEF");
+
+        // 7. 验证 bank_only 未命中绝不触发模型调用且返回清晰 missReason
+        let bank_only_miss: Value = client
+            .post(format!("{base}/bridge/solve"))
+            .header("Origin", ext_origin)
+            .header(BRIDGE_TOKEN_HEADER, &pair_json.bridge_token)
+            .json(&json!({
+                "requestId": "m8-bank-only-miss",
+                "questionText": "这是一道绝不在任何题库中的全新题目",
+                "options": [
+                    { "letter": "A", "text": "选项一" },
+                    { "letter": "B", "text": "选项二" }
+                ],
+                "solveMode": "bank_only"
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(bank_only_miss["ok"], true);
+        assert_eq!(bank_only_miss["source"], "miss");
+        assert_eq!(bank_only_miss["missReason"], "stem_not_found");
+        assert!(!bank_only_miss["missDetail"].as_str().unwrap_or("").is_empty());
+
+        let api_log_cnt: i64 = db
+            .with_conn(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM api_request_logs", [], |r| r.get(0))
+                    .map_err(|e| e.to_string())
+            })
+            .unwrap();
+        assert_eq!(api_log_cnt, 0, "bank_only 未命中绝不能触发任何大模型请求");
+
+        // 8. 验证 GET /bridge/history 返回完整记录与 mappedOptions
+        let hist_resp: Value = client
+            .get(format!("{base}/bridge/history?limit=10"))
+            .header("Origin", ext_origin)
+            .header(BRIDGE_TOKEN_HEADER, &pair_json.bridge_token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(hist_resp["ok"], true);
+        assert!(hist_resp["items"].as_array().unwrap().len() >= 2);
+        let first_item = &hist_resp["items"][0];
+        assert!(first_item["answer"].as_str().is_some());
+        assert!(first_item["reason"].as_str().is_some());
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

@@ -1,0 +1,3 @@
+b094552b65d9814f45878e5b979113c713bf9901654c3fcecdae6ba2dc647d9f  Lucid-3.0.0-macos-arm64.dmg
+e480f5971ac15d487acd930a4c7e5188d926e1b31fe122dabea30154c7b318cc  chrome-extension-v3.0.0.zip
+396005fb001825bb3de77eeaf35b120171eed29ee2019e3b436219015f013987  exam-assistant-v2.5-android-debug.apk

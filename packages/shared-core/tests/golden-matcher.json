@@ -40,6 +40,20 @@
           "prompt": "HTTP 状态码 304 表示资源未修改，客户端可继续使用本地缓存。",
           "options": ["正确描述", "错误描述", "仅用于 POST", "服务器崩溃"],
           "answer": "A"
+        },
+        {
+          "number": "5",
+          "type": "多选题",
+          "prompt": "以下属于浏览器存储或缓存机制的有",
+          "options": [
+            "A. localStorage",
+            "B. sessionStorage",
+            "C. IndexedDB",
+            "D. Cookie",
+            "E. Cache Storage",
+            "F. WebSocket"
+          ],
+          "answer": "ABCDE"
         }
       ]
     },
@@ -187,6 +201,60 @@
           { "letter": "B", "text": "等价于 flex-grow: 1" },
           { "letter": "C", "text": "等价于 flex: 1 0 auto" },
           { "letter": "D", "text": "无法用于弹性子项" }
+        ]
+      },
+      "expectStatus": "miss"
+    },
+    {
+      "name": "双列乱序结构化透传 {C,A,D,B}：保留真实字母绝不按数组下标重编",
+      "options": { "ocrTolerance": true },
+      "pageQuestion": {
+        "pageNumber": 8,
+        "type": "单选题",
+        "stem": "以下关于 CSS 中 flex: 1 说法正确的是",
+        "options": [
+          { "letter": "C", "text": "等价于 flex: 1 1 0%" },
+          { "letter": "A", "text": "无法用于弹性子项" },
+          { "letter": "D", "text": "等价于 flex: 1 0 auto" },
+          { "letter": "B", "text": "等价于 flex-grow: 1" }
+        ]
+      },
+      "expectStatus": "hit",
+      "expectLetters": "C",
+      "expectReordered": true
+    },
+    {
+      "name": "支持 E/F 六选项与题库带 A. 前缀的换序重映射（ABCDE -> ABCEF）",
+      "options": { "ocrTolerance": true },
+      "pageQuestion": {
+        "pageNumber": 9,
+        "type": "多选题",
+        "stem": "以下属于浏览器存储或缓存机制的有",
+        "options": [
+          { "letter": "A", "text": "Cache Storage" },
+          { "letter": "B", "text": "localStorage" },
+          { "letter": "C", "text": "Cookie" },
+          { "letter": "D", "text": "WebSocket" },
+          { "letter": "E", "text": "sessionStorage" },
+          { "letter": "F", "text": "IndexedDB" }
+        ]
+      },
+      "expectStatus": "hit",
+      "expectLetters": "ABCEF",
+      "expectReordered": true
+    },
+    {
+      "name": "OCR 容错安全红线：数字变化（304 -> 404）绝不误命中",
+      "options": { "ocrTolerance": true },
+      "pageQuestion": {
+        "pageNumber": 10,
+        "type": "单选题",
+        "stem": "HTTP 状态码 404 表示资源未修改，客户端可继续使用本地缓存。",
+        "options": [
+          { "letter": "A", "text": "正确描述" },
+          { "letter": "B", "text": "错误描述" },
+          { "letter": "C", "text": "仅用于 POST" },
+          { "letter": "D", "text": "服务器崩溃" }
         ]
       },
       "expectStatus": "miss"

@@ -22,7 +22,8 @@ import {
   type BridgeStatusSnapshot,
   type BridgeSyncMode,
   type BrowserDetectionResult,
-  type ReceiverPairingSnapshot
+  type ReceiverPairingSnapshot,
+  type SolveMode
 } from "../../lib/ipc";
 import { AdvancedEcoDrawer, AndroidReceiverCard } from "./AndroidReceiverCard";
 import { InstallExtensionModal } from "./InstallExtensionModal";
@@ -99,6 +100,12 @@ export function ConnectPage({
 
   const syncMode: BridgeSyncMode =
     bridgeStatus?.syncMode === "full_offline" ? "full_offline" : "desktop_proxy";
+  const solveMode: SolveMode =
+    bridgeStatus?.solveMode === "bank_only"
+      ? "bank_only"
+      : bridgeStatus?.solveMode === "model_only"
+        ? "model_only"
+        : "hybrid";
   const onlineCount = bridgeStatus?.onlineCount ?? 0;
   const pairedClients = bridgeStatus?.pairedClients ?? [];
   const hasConnectedExt = onlineCount > 0;
@@ -109,9 +116,32 @@ export function ConnectPage({
     try {
       await ipc.syncBridgeNow();
       await onRefreshBridge();
-      showToast("ok", `已向在线插件广播最新配置（v${bridgeStatus?.configVersion ?? 1}）。`);
+      showToast(
+        "ok",
+        `已向在线插件全量广播配置（v${bridgeStatus?.configVersion ?? 1}）与题库更新。`
+      );
     } catch (err) {
       showToast("err", `同步失败：${String(err)}`);
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const handleSwitchSolveMode = async (next: SolveMode) => {
+    if (next === solveMode || !isTauriRuntime()) return;
+    setBusyAction("solve_mode");
+    try {
+      await ipc.setBridgeSolveMode(next);
+      await onRefreshBridge();
+      const label =
+        next === "bank_only"
+          ? "仅题库模式（零模型消耗）"
+          : next === "model_only"
+            ? "纯大模型模式"
+            : "混合模式（题库优先）";
+      showToast("ok", `已同步插件默认识题策略为「${label}」。`);
+    } catch (err) {
+      showToast("err", String(err));
     } finally {
       setBusyAction("");
     }
@@ -510,6 +540,44 @@ export function ConnectPage({
           </div>
 
           {/* 同步安全模式切换 */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[12.5px] font-semibold">默认插件识题策略（同步至扩展）</span>
+              <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                题库版本 v{bridgeStatus?.banksVersion ?? 1}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { id: "bank_only", label: "仅题库（零消耗）", desc: "未命中绝不调模型" },
+                  { id: "hybrid", label: "混合·题库优先", desc: "推荐 · 未命中回退模型" },
+                  { id: "model_only", label: "纯大模型", desc: "跳过题库直连视觉模型" }
+                ] as const
+              ).map((item) => {
+                const active = solveMode === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled={busyAction === "solve_mode"}
+                    onClick={() => void handleSwitchSolveMode(item.id)}
+                    className="flex flex-col items-start rounded-xl border px-3 py-2 text-left transition-colors"
+                    style={{
+                      background: active ? "var(--accent-soft)" : "var(--bg-surface-elevated)",
+                      borderColor: active ? "var(--accent-primary)" : "var(--border-subtle)"
+                    }}
+                  >
+                    <span className="text-[12px] font-semibold">{item.label}</span>
+                    <span className="mt-0.5 text-[10.5px]" style={{ color: "var(--text-secondary)" }}>
+                      {item.desc}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-[12.5px] font-semibold">密钥托管与同步模式</span>

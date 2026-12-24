@@ -112,6 +112,14 @@ impl QuestionBankIndex {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MappedOptionDetail {
+    pub page_letter: String,
+    pub bank_letter: String,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MappedAnswer {
@@ -122,6 +130,8 @@ pub struct MappedAnswer {
     pub single_answer_only: String,
     pub qa_answer: String,
     pub reordered: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mapped_options: Vec<MappedOptionDetail>,
     pub fuzzy_score: Option<f64>,
 }
 
@@ -158,7 +168,9 @@ struct RegexBank {
     leading_num: Regex,
     leading_score: Regex,
     trailing_score: Regex,
-    leading_opt_label: Regex,
+    leading_opt_upper_punct: Regex,
+    leading_opt_lower_punct: Regex,
+    leading_opt_upper_space: Regex,
     empty_slot: Regex,
     trailing_stem_punct: Regex,
     trailing_opt_punct: Regex,
@@ -180,7 +192,9 @@ fn regexes() -> &'static RegexBank {
         leading_num: Regex::new(r"^(?:第\s*\d{1,3}\s*(?:/\s*\d{1,3})?\s*题\s*[.、．:：)）\s]*|\d{1,3}\s*/\s*\d{1,3}\s*(?:题)?\s*[.、．:：)）\s]*|\d{1,3}\s*[.、．:：)）]\s*)").unwrap(),
         leading_score: Regex::new(r"^[(\[【（]\s*\d+(?:\.\d+)?\s*分\s*[)\]】）]\s*").unwrap(),
         trailing_score: Regex::new(r"(?:\s*[(\[【（]\s*\d+(?:\.\d+)?\s*分\s*[)\]】）])+$").unwrap(),
-        leading_opt_label: Regex::new(r"^[A-Za-z]\s*(?:[.、．:：)）]\s*|\s+)").unwrap(),
+        leading_opt_upper_punct: Regex::new(r"^[A-F]\s*[.、．:：)）]\s*").unwrap(),
+        leading_opt_lower_punct: Regex::new(r"^[a-f]\s*(?:[、．:：)）]\s*|\.\s+)").unwrap(),
+        leading_opt_upper_space: Regex::new(r"^[A-F]\s+").unwrap(),
         empty_slot: Regex::new(r"(\(\s*\)|_{2,})").unwrap(),
         trailing_stem_punct: Regex::new(r"(?:\s*\(\)\s*|[.,;:?!、。，；：？！]+)$").unwrap(),
         trailing_opt_punct: Regex::new(r"[.,;:?!。，；：？！]+$").unwrap(),
@@ -225,8 +239,35 @@ pub fn strip_leading_question_meta(text: &str) -> String {
 
 pub fn strip_leading_option_label(text: &str) -> String {
     let re = regexes();
-    let s = nfkc(text);
-    re.leading_opt_label.replace(s.trim(), "").trim().to_string()
+    let owned = nfkc(text);
+    let s = owned.trim();
+    if s.is_empty() {
+        return String::new();
+    }
+    if let Some(m) = re.leading_opt_upper_punct.find(s) {
+        let rest = s[m.end()..].trim();
+        if !rest.is_empty() {
+            return rest.to_string();
+        }
+    }
+    if let Some(m) = re.leading_opt_lower_punct.find(s) {
+        let rest = s[m.end()..].trim();
+        if !rest.is_empty() {
+            return rest.to_string();
+        }
+    }
+    if let Some(m) = re.leading_opt_upper_space.find(s) {
+        let rest = s[m.end()..].trim();
+        if let Some(first_ch) = rest.chars().next() {
+            if is_cjk(first_ch)
+                || first_ch.is_ascii_digit()
+                || matches!(first_ch, '(' | '（' | '[' | '【' | '+' | '×' | '√' | '✓')
+            {
+                return rest.to_string();
+            }
+        }
+    }
+    s.to_string()
 }
 
 fn is_cjk(c: char) -> bool {
@@ -414,18 +455,23 @@ pub fn build_question_bank_index(banks: &[QuestionBankInput]) -> QuestionBankInd
             let stem_core = build_core_key(&stem_norm);
             let mut non_empty_options = Vec::new();
             for (i, raw) in q.options.iter().enumerate() {
-                let trimmed = raw.trim();
+                let cleaned = strip_leading_option_label(raw);
+                let trimmed = if cleaned.is_empty() {
+                    raw.trim().to_string()
+                } else {
+                    cleaned
+                };
                 if trimmed.is_empty() {
                     continue;
                 }
-                let norm = normalize_match_text(trimmed, false);
+                let norm = normalize_match_text(&trimmed, false);
                 let letter = LETTERS
                     .get(i)
                     .map(|s| s.to_string())
                     .unwrap_or_else(|| char::from(b'A' + (i as u8)).to_string());
                 non_empty_options.push(NormalizedOption {
                     letter,
-                    raw: trimmed.to_string(),
+                    raw: trimmed,
                     core: build_core_key(&norm),
                     norm,
                 });
@@ -472,7 +518,12 @@ fn map_choice_answer_to_page(
     let mut used_letters = HashSet::new();
     for opt in page_options {
         let letter = nfkc(&opt.letter).trim().to_uppercase();
-        let raw = opt.text.trim();
+        let cleaned = strip_leading_option_label(&opt.text);
+        let raw = if cleaned.is_empty() {
+            opt.text.trim().to_string()
+        } else {
+            cleaned
+        };
         if letter.len() != 1
             || !letter.chars().next().unwrap().is_ascii_uppercase()
             || !used_letters.insert(letter.clone())
@@ -480,13 +531,13 @@ fn map_choice_answer_to_page(
         {
             return None;
         }
-        let norm = normalize_match_text(raw, false);
+        let norm = normalize_match_text(&raw, false);
         if norm.is_empty() {
             return None;
         }
         normalized_page_opts.push(NormalizedOption {
             letter,
-            raw: raw.to_string(),
+            raw,
             core: build_core_key(&norm),
             norm,
         });
@@ -574,14 +625,21 @@ fn map_choice_answer_to_page(
     }
 
     let mut mapped_letters: Vec<String> = Vec::new();
+    let mut mapped_options: Vec<MappedOptionDetail> = Vec::new();
     for ch in &answer_letters {
         let key = ch.to_string();
         let mapped = bank_to_page.get(key.as_str())?;
         if !mapped_letters.contains(&mapped.letter) {
             mapped_letters.push(mapped.letter.clone());
+            mapped_options.push(MappedOptionDetail {
+                page_letter: mapped.letter.clone(),
+                bank_letter: key,
+                text: mapped.raw.clone(),
+            });
         }
     }
     mapped_letters.sort();
+    mapped_options.sort_by(|a, b| a.page_letter.cmp(&b.page_letter));
 
     let distinct_orig: HashSet<char> = answer_letters.iter().copied().collect();
     if entry.qtype == "单选题" && mapped_letters.len() != 1 {
@@ -605,6 +663,7 @@ fn map_choice_answer_to_page(
         multi_token: letters_str.clone(),
         qa_answer: letters_str.clone(),
         letters: letters_str,
+        mapped_options,
         fuzzy_score: if min_opt_sim < 1.0 {
             Some((min_opt_sim * 1000.0).round() / 1000.0)
         } else {
@@ -663,6 +722,11 @@ fn map_judge_answer_to_page(entry: &IndexedBankEntry, page_options: &[PageOption
             single_answer_only: format!("{} {display_word}（判断）", chosen.0),
             qa_answer: format!("{}（{display_word}）", chosen.0),
             reordered: false,
+            mapped_options: vec![MappedOptionDetail {
+                page_letter: chosen.0.clone(),
+                bank_letter: if verdict == "true" { "正确".into() } else { "错误".into() },
+                text: display_word,
+            }],
             fuzzy_score: None,
         })
     } else {
@@ -672,8 +736,13 @@ fn map_judge_answer_to_page(entry: &IndexedBankEntry, page_options: &[PageOption
             answer_display: display_word.clone(),
             multi_token: display_word.clone(),
             single_answer_only: format!("{display_word}（判断）"),
-            qa_answer: display_word,
+            qa_answer: display_word.clone(),
             reordered: false,
+            mapped_options: vec![MappedOptionDetail {
+                page_letter: String::new(),
+                bank_letter: if verdict == "true" { "正确".into() } else { "错误".into() },
+                text: display_word,
+            }],
             fuzzy_score: None,
         })
     }
@@ -862,7 +931,7 @@ mod tests {
         let raw = include_str!("../../../../../packages/shared-core/tests/golden-matcher.json");
         let fixture: GoldenFixture = serde_json::from_str(raw).expect("valid golden fixture");
         let index = build_question_bank_index(&fixture.banks);
-        assert_eq!(index.total(), 5, "停用题库不应计入 Rust 匹配索引");
+        assert_eq!(index.total(), 6, "停用题库不应计入 Rust 匹配索引");
 
         for tc in &fixture.cases {
             let res = match_single_question(&index, &tc.page_question, &tc.options);

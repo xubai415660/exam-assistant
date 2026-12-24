@@ -1,8 +1,8 @@
 use crate::db::Database;
 use crate::matcher::{
     build_core_key, build_question_bank_index, match_single_question, normalize_match_text,
-    normalize_question_type, parse_judge_verdict, BankQuestion, MatchOptions, MatchResult,
-    PageQuestion, QuestionBankIndex, QuestionBankInput, LETTERS,
+    normalize_question_type, parse_judge_verdict, resolve_bank_judge_verdict, BankQuestion,
+    MatchOptions, MatchResult, PageQuestion, QuestionBankIndex, QuestionBankInput, LETTERS,
 };
 use calamine::{open_workbook_auto, Data, Reader, SheetVisible};
 use chrono::Utc;
@@ -463,6 +463,145 @@ fn parse_quizlens_options(raw: &str) -> Vec<String> {
         }
     }
     vec![]
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncedBankItem {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub enabled: bool,
+    pub priority: i32,
+    pub total_count: usize,
+    pub updated_at: i64,
+    pub questions: Vec<BankQuestion>,
+}
+
+/// 导出全部已启用题库（含完整题目、选项、答案、解析），供 18766 插件全量/增量同步写入 IndexedDB
+pub fn load_enabled_banks_for_sync(db: &Database) -> Result<Vec<SyncedBankItem>, String> {
+    db.with_conn(|conn| {
+        let mut bank_stmt = conn
+            .prepare(
+                "SELECT id, name, description, priority, updated_at
+                 FROM question_banks
+                 WHERE enabled = 1
+                 ORDER BY priority ASC, updated_at DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let banks: Vec<(String, String, String, i32, i64)> = bank_stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+
+        let mut out = Vec::with_capacity(banks.len());
+        let mut q_stmt = conn
+            .prepare(
+                "SELECT id, seq_no, qtype, category, prompt, options_json, answer, judge_value, explanation
+                 FROM questions WHERE bank_id = ?1 ORDER BY id ASC",
+            )
+            .map_err(|e| e.to_string())?;
+
+        for (id, name, description, priority, updated_at) in banks {
+            let questions = q_stmt
+                .query_map(params![id], |r| {
+                    let options_json: String = r.get(5)?;
+                    let options = serde_json::from_str::<Vec<String>>(&options_json).unwrap_or_default();
+                    Ok(BankQuestion {
+                        id: Some(r.get(0)?),
+                        number: r.get(1)?,
+                        qtype: r.get(2)?,
+                        category: r.get(3)?,
+                        prompt: r.get(4)?,
+                        options,
+                        answer: r.get(6)?,
+                        judge_value: r.get(7)?,
+                        explanation: r.get(8)?,
+                    })
+                })
+                .map_err(|e| e.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+
+            let total_count = questions.len();
+            out.push(SyncedBankItem {
+                id,
+                name,
+                description,
+                enabled: true,
+                priority,
+                total_count,
+                updated_at,
+                questions,
+            });
+        }
+        Ok(out)
+    })
+}
+
+/// 接收插件端推送的本地题库并合入桌面端 SQLite（按指纹幂等去重，自动重建内存索引）
+pub fn import_pushed_bank(
+    db: &Database,
+    svc: &BankService,
+    bank_id: Option<&str>,
+    name: &str,
+    description: &str,
+    raw_questions: Vec<BankQuestion>,
+) -> Result<(BankSummary, bool), String> {
+    let trimmed_name = name.trim();
+    if trimmed_name.is_empty() {
+        return Err("题库名称不能为空".into());
+    }
+    let mut cleaned = Vec::new();
+    for (idx, mut q) in raw_questions.into_iter().enumerate() {
+        let qtype = normalize_question_type(&q.qtype);
+        let prompt = q.prompt.trim().to_string();
+        let answer = q.answer.trim().to_string();
+        if qtype.is_empty() || prompt.is_empty() || answer.is_empty() {
+            continue;
+        }
+        q.qtype = qtype.clone();
+        q.prompt = prompt;
+        q.answer = answer;
+        if q.number.trim().is_empty() {
+            q.number = (idx + 1).to_string();
+        }
+        q.options = q
+            .options
+            .into_iter()
+            .map(|o| o.trim().to_string())
+            .filter(|o| !o.is_empty())
+            .collect();
+        if qtype == "判断题" && q.judge_value.is_none() {
+            q.judge_value = resolve_bank_judge_verdict(&q);
+        }
+        cleaned.push(q);
+    }
+    if cleaned.is_empty() {
+        return Err("推送的题库中没有有效题目".into());
+    }
+
+    let fp = bank_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| compute_bank_fingerprint(&cleaned));
+
+    if let Some(existing) = list_banks(db)?.into_iter().find(|b| b.id == fp) {
+        return Ok((existing, false));
+    }
+
+    let summary = insert_bank_transaction(
+        db,
+        &fp,
+        trimmed_name,
+        description.trim(),
+        "浏览器插件同步",
+        &cleaned,
+    )?;
+    let _ = svc.rebuild_index(db)?;
+    Ok((summary, true))
 }
 
 fn load_enabled_banks_for_index(db: &Database) -> Result<Vec<QuestionBankInput>, String> {

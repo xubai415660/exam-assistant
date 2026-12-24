@@ -716,6 +716,7 @@ export interface RecalculateCostResult {
 // === M6-A: 浏览器插件 18766 安全桥接与一键安装 ===
 
 export type BridgeSyncMode = "desktop_proxy" | "full_offline";
+export type SolveMode = "bank_only" | "hybrid" | "model_only";
 
 export interface DetectedBrowser {
   id: string;
@@ -766,9 +767,11 @@ export interface BridgeStatusSnapshot {
   port: number;
   bindError: string | null;
   syncMode: BridgeSyncMode | string;
+  solveMode?: SolveMode | string;
   autoSync: boolean;
   forwardHud: boolean;
   configVersion: number;
+  banksVersion?: number;
   onlineCount: number;
   pairedClients: PairedClientItem[];
   installDir: string;
@@ -1072,6 +1075,8 @@ export const ipc = {
   syncBridgeNow: () => invoke<BridgeStatusSnapshot>("extension_sync_now"),
   setBridgeSyncMode: (mode: BridgeSyncMode) =>
     invoke<BridgeStatusSnapshot>("extension_set_sync_mode", { mode }),
+  setBridgeSolveMode: (mode: SolveMode) =>
+    invoke<BridgeStatusSnapshot>("extension_set_solve_mode", { mode }),
   setBridgeOptions: (options: { autoSync?: boolean; forwardHud?: boolean }) =>
     invoke<BridgeStatusSnapshot>("extension_set_options", {
       autoSync: options.autoSync ?? null,

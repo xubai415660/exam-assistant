@@ -80,15 +80,20 @@ pub fn bank_toggle_enabled(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn bank_update_meta(
+    app: AppHandle,
     db: State<'_, Database>,
     svc: State<'_, BankService>,
+    bridge: State<'_, BridgeService>,
     id: String,
     name: String,
     description: String,
     priority: i32,
 ) -> Result<(), String> {
-    update_bank_meta(&db, &svc, &id, &name, &description, priority)
+    update_bank_meta(&db, &svc, &id, &name, &description, priority)?;
+    bridge.notify_bank_updated(&db, Some(&app));
+    Ok(())
 }
 
 #[tauri::command]

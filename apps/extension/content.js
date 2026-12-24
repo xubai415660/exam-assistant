@@ -140,6 +140,11 @@
   let qaAnswerCardEl = null;
   let qaAnswerValEl = null;
   let qaTypeBadgeEl = null;
+  let qaSourcePillEl = null;
+  let qaCopyBtnEl = null;
+  let qaMapBarEl = null;
+  let qaMissBarEl = null;
+  let qaFallbackBtnEl = null;
   let qaReasonEl = null;
   let qaQuestionEl = null;
   let qaStatusEl = null;
@@ -151,6 +156,10 @@
 
   let directAnswerEl = null;
   let directSubEl = null;
+  let directSourcePillEl = null;
+  let directMapBarEl = null;
+  let directFallbackBtnEl = null;
+  let directCopyBtnEl = null;
   let directAutoBtnEl = null;
   let directTierBtnEl = null;
   let directBackupBtnEl = null;
@@ -169,6 +178,7 @@
   let cfgOutput = readResultOutput();
   let outputSettings = {};
   let cfgDisplayMode = "answer_only"; // "answer_only" | "qa"
+  let cfgSolveMode = "hybrid"; // "bank_only" | "hybrid" | "model_only"
   let cfgQuestionLayout = "auto"; // "auto" | "single" | "multi"
   let cfgTheme = "auto"; // "auto" | "light" | "footer"
   let cfgOpacity = 72;
@@ -687,13 +697,29 @@
     return null;
   }
 
-  // === 通用页面题目结构抽取（供本地题库优先匹配，覆盖单题页、同屏多题页与手动框选）===
-  const JUDGE_OPTION_RE = /^(?:[A-Da-d]\s*(?:[.、．:：)）]\s*|\s+))?(?:正确|错误|对|错|是的?|否|真|假|√|✓|✔|×|✕|✖|✗|true|false|yes|no)$/i;
+  // === 通用页面题目结构抽取（供本地题库优先匹配，覆盖单题页、同屏多题页、2×2双列网格与手动框选）===
+  const JUDGE_OPTION_RE = /^(?:[A-Fa-f]\s*(?:[.、．:：)）]\s*|\s+))?(?:正确|错误|对|错|是的?|否|真|假|√|✓|✔|×|✕|✖|✗|true|false|yes|no)$/i;
   const TYPE_TAG_ONLY_RE = /^(?:[\[【(（]\s*)?(?:单项选择题|多项选择题|单选题|多选题|判断题|是非题)(?:\s*[\]】)）])?$/;
   const LEADING_TYPE_PREFIX_RE = /^(?:(?:第\s*)?\d{1,3}\s*(?:\/\s*\d{1,3})?\s*(?:题\s*)?[.、．:：)）]?\s*)?(?:[\[【(（]\s*)?(单项选择题|多项选择题|单选题|多选题|判断题|是非题)(?:\s*[\]】)）]|\s*[:：、.．])/;
-  const OPTION_LINE_RE = /^([A-Da-d])\s*(?:[.、．:：)）]\s*|\s+)(.+)$/;
+  const OPTION_LINE_RE = /^([A-Fa-f])\s*(?:[.、．:：)）]\s*|\s+)(.+)$/;
   const FONT_SIZE_BTN_RE = /^A(?:较小|正常|较大)$/;
-  const INTERACTIVE_CHOICE_SELECTOR = "button, label, [role='radio'], [role='checkbox'], [role='option'], [role='button'], .ant-radio-wrapper, .ant-checkbox-wrapper";
+  const INTERACTIVE_CHOICE_SELECTOR = "button, label, [role='radio'], [role='checkbox'], [role='option'], [role='button'], .ant-radio-wrapper, .ant-checkbox-wrapper, .el-radio, .el-checkbox";
+  const SEMANTIC_OPTION_SELECTOR = [
+    "label",
+    "[role='radio']",
+    "[role='checkbox']",
+    "[role='option']",
+    ".ant-radio-wrapper",
+    ".ant-checkbox-wrapper",
+    ".el-radio",
+    ".el-checkbox",
+    "[class*='option-item']",
+    "[class*='choice-item']",
+    "[class*='answer-item']",
+    "[class*='select-item']",
+    "[data-option]",
+    "[data-choice]"
+  ].join(", ");
 
   function normalizeExtractedType(raw) {
     const clean = String(raw || "").replace(/\s+/g, "");
@@ -751,7 +777,7 @@
 
     const intersectsBounds = (rect) => {
       if (rect.width < 2 || rect.height < 2) return false;
-      if (rect.bottom < 0 || rect.top > vh + 24 || rect.right < 0 || rect.left > vw + 24) return false;
+      if (rect.bottom < 0 || rect.top > vh + 96 || rect.right < 0 || rect.left > vw + 24) return false;
       if (!cropBounds) return true;
       const pad = 8;
       return !(
@@ -836,16 +862,16 @@
         const rowGrouped = [];
         for (const seg of row.items) {
           const prev = rowGrouped[rowGrouped.length - 1];
-          const maxGap = prev && /^[A-Da-d][.、．:：)）]?$/.test(prev.text) ? 64 : 36;
+          const maxGap = prev && /^[A-Fa-f][.、．:：)）]?$/.test(prev.text) ? 64 : 36;
           const isShortPair = prev && seg.left >= prev.right - 6 && seg.left - prev.right <= maxGap;
           const prevCtrl = prev ? getChoiceControl(prev.el) : null;
           const segCtrl = getChoiceControl(seg.el);
           const distinctControls = (prevCtrl || segCtrl) && prevCtrl !== segCtrl;
-          const startsNewOption = OPTION_LINE_RE.test(seg.text) || /^[A-Da-d]$/.test(seg.text);
+          const startsNewOption = OPTION_LINE_RE.test(seg.text) || /^[A-Fa-f]$/.test(seg.text);
           const adjacentJudgeTokens = prev && JUDGE_OPTION_RE.test(prev.text) && JUDGE_OPTION_RE.test(seg.text);
           const canMerge = prev && !distinctControls && !startsNewOption && !adjacentJudgeTokens && (prev.el === seg.el || isShortPair);
           if (canMerge) {
-            const sep = /^[A-Da-d]$/.test(prev.text) ? " " : (/[A-Za-z0-9]$/.test(prev.text) && /^[A-Za-z0-9]/.test(seg.text) ? " " : "");
+            const sep = /^[A-Fa-f]$/.test(prev.text) ? " " : (/[A-Za-z0-9]$/.test(prev.text) && /^[A-Za-z0-9]/.test(seg.text) ? " " : "");
             prev.text = `${prev.text}${sep}${seg.text}`.replace(/\s+/g, " ").trim();
             prev.right = Math.max(prev.right, seg.right);
             prev.top = Math.min(prev.top, seg.top);
@@ -861,14 +887,113 @@
         const key = `${Math.round(item.top)}|${item.text}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        lines.push({ text: item.text, top: item.top, bottom: item.bottom, left: item.left });
+        lines.push({ text: item.text, top: item.top, bottom: item.bottom, left: item.left, el: item.el });
       }
     } catch (_) {}
 
     return lines;
   }
 
-  function parseQuestionFromLines(rawLines, fallbackNumber = null, inheritedType = "") {
+  // 优先按语义选项 DOM 容器成组提取真实字母（A–F）与正文，根治双列/2×2 网格选项乱序串行问题
+  function parseOptionFromElementText(rawText) {
+    const clean = String(rawText || "")
+      .replace(/[\u200B-\u200D\uFEFF]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!clean || FONT_SIZE_BTN_RE.test(clean) || clean.length > 420) return null;
+
+    const optMatch = clean.match(OPTION_LINE_RE);
+    if (optMatch) {
+      const letter = optMatch[1].toUpperCase();
+      const text = optMatch[2].trim();
+      if (text && !FONT_SIZE_BTN_RE.test(`${letter}${text}`)) {
+        return { letter, text };
+      }
+    }
+
+    if (JUDGE_OPTION_RE.test(clean)) {
+      const letterMatch = clean.match(/^([A-Fa-f])\s*(?:[.、．:：)）]\s*|\s+)/);
+      const text = clean.replace(/^([A-Fa-f])\s*(?:[.、．:：)）]\s*|\s+)/, "").trim();
+      if (text) {
+        return { letter: letterMatch ? letterMatch[1].toUpperCase() : "", text };
+      }
+    }
+    return null;
+  }
+
+  function extractSemanticContainerOptions(scanRoot, cropBounds) {
+    const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+    const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+    const candidates = [];
+    try {
+      const nodes = [...scanRoot.querySelectorAll(SEMANTIC_OPTION_SELECTOR)];
+      const filtered = [];
+      for (const el of nodes) {
+        if (!el || (hostEl && (el === hostEl || hostEl.contains(el)))) continue;
+        if (isWatermarkOrHiddenElement(el, scanRoot) || isExcludedSidebarOrNav(el, scanRoot)) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 12 || rect.height < 12) continue;
+        if (rect.bottom < 0 || rect.top > vh + 110 || rect.right < 0 || rect.left > vw + 24) continue;
+        if (cropBounds) {
+          const pad = 10;
+          const outOfCrop =
+            rect.right < cropBounds.x - pad ||
+            rect.left > cropBounds.x + cropBounds.width + pad ||
+            rect.bottom < cropBounds.y - pad ||
+            rect.top > cropBounds.y + cropBounds.height + pad;
+          if (outOfCrop) continue;
+        }
+        filtered.push({ el, rect });
+      }
+
+      // 去除外层包裹其他候选选项节点的容器，确保每个选项只提取一次
+      const leafNodes = filtered.filter(
+        ({ el }) => !filtered.some(other => other.el !== el && el.contains(other.el))
+      );
+
+      for (const { el, rect } of leafNodes) {
+        // 先检查是否通过 data-option / data-value / input[value] 标注了真实字母
+        let attrLetter = "";
+        const dataLetter = (
+          el.getAttribute("data-option") ||
+          el.getAttribute("data-choice") ||
+          el.querySelector("input[type='radio'], input[type='checkbox']")?.getAttribute("value") ||
+          ""
+        ).trim().toUpperCase();
+        if (/^[A-F]$/.test(dataLetter)) attrLetter = dataLetter;
+
+        const text = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+        let parsed = parseOptionFromElementText(text);
+        if (!parsed && attrLetter && text && text.length <= 420 && !FONT_SIZE_BTN_RE.test(text)) {
+          parsed = { letter: attrLetter, text };
+        }
+        if (!parsed) continue;
+        candidates.push({
+          letter: parsed.letter || attrLetter,
+          text: parsed.text,
+          top: rect.top,
+          bottom: rect.bottom,
+          left: rect.left,
+          el
+        });
+      }
+    } catch (_) {}
+
+    if (candidates.length < 2 || candidates.length > 6) return null;
+
+    // 校验全部带字母且无重复，或者恰好为 2 个判断题选项
+    const labeled = candidates.filter(c => c.letter);
+    const uniqueLetters = new Set(labeled.map(c => c.letter));
+    const allLabeledUnique = labeled.length === candidates.length && uniqueLetters.size === candidates.length;
+    const allJudgePair = candidates.length === 2 && candidates.every(c => JUDGE_OPTION_RE.test(c.text));
+    if (!allLabeledUnique && !allJudgePair) return null;
+
+    // 按视觉阅读序（行优先，同行从左到右）或字母本身稳定排序，绝不覆盖真实 letter
+    candidates.sort((a, b) => (Math.abs(a.top - b.top) <= 14 ? a.left - b.left : a.top - b.top));
+    return candidates;
+  }
+
+  function parseQuestionFromLines(rawLines, fallbackNumber = null, inheritedType = "", semanticOptions = null) {
     const vh = window.innerHeight || document.documentElement.clientHeight || 800;
     let detectedType = inheritedType || "";
     let pageNumber = fallbackNumber;
@@ -877,6 +1002,52 @@
     let pendingLetter = "";
     let optionsStarted = false;
     let lastOptionBottom = 0;
+
+    // 优先使用语义容器提取到的无串行选项（仅提取题干行，彻底隔绝双列/网格干扰）
+    if (Array.isArray(semanticOptions) && semanticOptions.length >= 2) {
+      const optionEls = semanticOptions.map(o => o.el).filter(Boolean);
+      const minOptTop = Math.min(...semanticOptions.map(o => o.top));
+      for (const lineObj of rawLines) {
+        if (lineObj.el && optionEls.some(oEl => oEl === lineObj.el || oEl.contains(lineObj.el))) continue;
+        const text = (lineObj.text || "").trim();
+        if (!text || FONT_SIZE_BTN_RE.test(text)) continue;
+        if (TYPE_TAG_ONLY_RE.test(text)) {
+          const t = normalizeExtractedType(text);
+          if (t) detectedType = t;
+          continue;
+        }
+        if (QUESTION_COUNTER_RE.test(text) && text.length <= 40) {
+          const cm = text.match(QUESTION_COUNTER_RE);
+          if (cm && pageNumber === null) pageNumber = parseInt(cm[1], 10);
+          const inlineT = normalizeExtractedType(text);
+          if (inlineT && !detectedType) detectedType = inlineT;
+          continue;
+        }
+        if (/^(?:上一题|下一题|交\s*卷|提交试卷|标记本题|取消标记|已标记|字号调节|答题卡|学员|姓名|剩余时间)$/.test(text.replace(/\s+/g, ""))) {
+          continue;
+        }
+        if (STATIC_LINE_NOISE.test(text) || /^\d{1,3}$/.test(text)) continue;
+        if (lineObj.top <= minOptTop + 10) {
+          const leadMatch = text.match(LEADING_TYPE_PREFIX_RE);
+          if (leadMatch) detectedType = normalizeExtractedType(leadMatch[1]) || detectedType;
+          stemParts.push(text);
+        }
+      }
+      const stem = stemParts.join(" ").replace(/\s+/g, " ").trim();
+      if (stem) {
+        const cleanOpts = semanticOptions.map(o => ({ letter: o.letter, text: o.text }));
+        const maxBottom = Math.max(...semanticOptions.map(o => o.bottom));
+        const allTopVisible = semanticOptions.every(o => o.top < vh + 16);
+        const complete = maxBottom <= vh + 110 || (allTopVisible && cleanOpts.length >= 2);
+        return {
+          pageNumber: Number.isInteger(pageNumber) ? pageNumber : null,
+          type: detectedType,
+          stem,
+          options: cleanOpts,
+          complete
+        };
+      }
+    }
 
     for (let i = 0; i < rawLines.length; i++) {
       const lineObj = rawLines[i];
@@ -897,8 +1068,8 @@
         continue;
       }
 
-      // 优先承接拆行独立字母后的选项正文（避免把 HTTP 200 等纯数字选项当成噪音跳过，且绝不吞并已带选项字母的新行）
-      if (pendingLetter && !/^[A-Da-d]$/.test(text) && !OPTION_LINE_RE.test(text)) {
+      // 优先承接拆行独立字母后的选项正文（支持 A–F，避免把 HTTP 200 等纯数字选项当成噪音跳过）
+      if (pendingLetter && !/^[A-Fa-f]$/.test(text) && !OPTION_LINE_RE.test(text)) {
         options.push({ letter: pendingLetter, text });
         lastOptionBottom = lineObj.bottom;
         pendingLetter = "";
@@ -914,8 +1085,8 @@
       }
       if (/^\d{1,3}$/.test(text)) continue;
 
-      // 独立选项字母行（如圆圈 A 与正文折成两行）
-      if (/^[A-Da-d]$/.test(text)) {
+      // 独立选项字母行（如圆圈 A–F 与正文折成两行）
+      if (/^[A-Fa-f]$/.test(text)) {
         pendingLetter = text.toUpperCase();
         optionsStarted = true;
         continue;
@@ -935,8 +1106,8 @@
       }
 
       if (JUDGE_OPTION_RE.test(text) && (stemParts.length > 0 || optionsStarted)) {
-        const cleanJudge = text.replace(/^([A-Da-d])\s*(?:[.、．:：)）]\s*|\s+)/, "").trim();
-        const letterMatch = text.match(/^([A-Da-d])\s*(?:[.、．:：)）]\s*|\s+)/);
+        const cleanJudge = text.replace(/^([A-Fa-f])\s*(?:[.、．:：)）]\s*|\s+)/, "").trim();
+        const letterMatch = text.match(/^([A-Fa-f])\s*(?:[.、．:：)）]\s*|\s+)/);
         options.push({ letter: letterMatch ? letterMatch[1].toUpperCase() : "", text: cleanJudge });
         lastOptionBottom = lineObj.bottom;
         pendingLetter = "";
@@ -960,10 +1131,12 @@
     const stem = stemParts.join(" ").replace(/\s+/g, " ").trim();
     if (!stem || options.length < 2) return null;
 
-    // 校验选项字母不重复且未被视口严重截断
+    // 校验选项字母不重复，合理放宽底部视口容差避免完整题目被误判为残缺
     const labeled = options.filter(o => o.letter);
     const hasUniqueLetters = labeled.length === 0 || new Set(labeled.map(o => o.letter)).size === labeled.length;
-    const complete = hasUniqueLetters && lastOptionBottom <= vh + 24;
+    const isLikelyFullJudge = options.length === 2 && options.every(o => JUDGE_OPTION_RE.test(o.text));
+    const bottomTolerance = (labeled.length >= 4 || isLikelyFullJudge) ? 120 : 88;
+    const complete = hasUniqueLetters && lastOptionBottom <= vh + bottomTolerance;
     return {
       pageNumber: Number.isInteger(pageNumber) ? pageNumber : null,
       type: detectedType,
@@ -1031,7 +1204,8 @@
         return parsed;
       }
 
-      const single = parseQuestionFromLines(allLines, snapState?.index ?? null, "");
+      const semanticOpts = extractSemanticContainerOptions(scanRoot, cropBounds);
+      const single = parseQuestionFromLines(allLines, snapState?.index ?? null, "", semanticOpts);
       return single ? [single] : [];
     } catch (_) {
       return [];
@@ -1306,14 +1480,55 @@
     return result;
   }
 
+  function formatMappedOptionsLine(mappedOptions, reordered) {
+    if (!Array.isArray(mappedOptions) || !mappedOptions.length) return "";
+    const parts = mappedOptions.slice(0, 4).map((item) => {
+      const snippet = String(item?.text || "").replace(/\s+/g, " ").trim().slice(0, 22);
+      const orig = item?.bankLetter && item.bankLetter !== item.pageLetter ? `（原${item.bankLetter}）` : "";
+      return `${item.pageLetter}「${snippet}」${orig}`;
+    });
+    return reordered ? `⇄ 重映射：${parts.join(" · ")}` : `核对：${parts.join(" · ")}`;
+  }
+
+  function resolveSourceBadgeInfo(summary, badgeExtra) {
+    const src = summary?.source || (badgeExtra === "题库" ? "bank" : badgeExtra === "混合" ? "hybrid" : badgeExtra === "未命中" ? "miss" : "model");
+    if (src === "bank") return { kind: "bank", label: "题库" };
+    if (src === "hybrid") return { kind: "hybrid", label: "混合" };
+    if (src === "miss") return { kind: "miss", label: "未命中" };
+    return { kind: "model", label: badgeExtra === "备线" ? "备线" : "模型" };
+  }
+
   function renderOutput(rawText, mode, badgeExtra = "", summary = null) {
     if (!isPageUIMode() || !qaPanelEl || !directPanelEl) return;
 
+    const srcInfo = resolveSourceBadgeInfo(summary, badgeExtra);
+    const mapText = summary?.reordered && Array.isArray(summary?.mappedOptions) && summary.mappedOptions.length
+      ? formatMappedOptionsLine(summary.mappedOptions, true)
+      : "";
+    const isMiss = srcInfo.kind === "miss";
+
     if (mode === "answer_only") {
       directAnswerEl.classList.remove("err-text");
+      if (directSourcePillEl) {
+        directSourcePillEl.textContent = srcInfo.label;
+        directSourcePillEl.className = `src-pill src-${srcInfo.kind}`;
+        directSourcePillEl.style.display = "inline-flex";
+      }
+      if (directMapBarEl) {
+        directMapBarEl.textContent = mapText;
+        directMapBarEl.style.display = mapText ? "block" : "none";
+      }
+      if (directFallbackBtnEl) {
+        directFallbackBtnEl.style.display = isMiss ? "inline-flex" : "none";
+      }
+      if (isMiss) {
+        directAnswerEl.textContent = summary?.answer || "未命中";
+        directSubEl.textContent = summary?.missDetail ? String(summary.missDetail).slice(0, 22) : "仅题库";
+        return;
+      }
       if (summary?.answer) {
         directAnswerEl.textContent = summary.answer;
-        directSubEl.textContent = [summary.qtype, badgeExtra].filter(Boolean).join("·");
+        directSubEl.textContent = [summary.qtype, summary.reordered ? "换序" : ""].filter(Boolean).join("·");
         return;
       }
       const parsed = parseStructuredQA(rawText);
@@ -1323,7 +1538,7 @@
         directSubEl.textContent = [t, badgeExtra].filter(Boolean).join("·");
       } else {
         const lines = (rawText || "").replace(/\r\n/g, "\n").trim().split("\n").map((l) => l.trim()).filter(Boolean);
-        const multiLines = lines.filter((l) => /^\d{1,3}\s*[:：.、]\s*(?:[A-Da-d]{1,4}|正确|错误|[对错]|滚屏)/i.test(l));
+        const multiLines = lines.filter((l) => /^\d{1,3}\s*[:：.、]\s*(?:[A-Fa-f]{1,6}|正确|错误|[对错]|滚屏)/i.test(l));
         if (multiLines.length >= 2) {
           directAnswerEl.textContent = multiLines
             .map((l) => l.replace(/^(\d{1,3})\s*[:：.、]\s*/, "$1:"))
@@ -1331,7 +1546,7 @@
           directSubEl.textContent = [`${multiLines.length}题`, badgeExtra].filter(Boolean).join("·");
         } else {
           const line = lines[0] || "·";
-          const m = line.match(/^((?:[A-Da-d]{1,4}(?:\s*(?:正确|错误|[对错]))?)|(?:正确|错误|[对错]))\s*[（(]([^）)]+)[）)]/);
+          const m = line.match(/^((?:[A-Fa-f]{1,6}(?:\s*(?:正确|错误|[对错]))?)|(?:正确|错误|[对错]))\s*[（(]([^）)]+)[）)]/);
           if (m) {
             directAnswerEl.textContent = m[1].trim();
             const t = m[2].trim().replace("题", "");
@@ -1346,9 +1561,33 @@
     }
 
     qaStatusEl.style.display = "none";
-    const parsed = summary?.answer ? summary : parseStructuredQA(rawText);
+    const parsed = summary?.answer || isMiss ? summary : parseStructuredQA(rawText);
 
-    if (parsed.fallback) {
+    if (qaSourcePillEl) {
+      qaSourcePillEl.textContent = srcInfo.label;
+      qaSourcePillEl.className = `src-pill src-${srcInfo.kind}`;
+      qaSourcePillEl.style.display = "inline-flex";
+    }
+    if (qaMapBarEl) {
+      qaMapBarEl.textContent = mapText;
+      qaMapBarEl.style.display = mapText ? "block" : "none";
+    }
+    if (qaMissBarEl) {
+      if (isMiss) {
+        qaMissBarEl.textContent = `未命中原因：${summary?.missDetail || "题库未收录"}`;
+        qaMissBarEl.style.display = "block";
+      } else if (summary?.missDetail && srcInfo.kind === "model") {
+        qaMissBarEl.textContent = `题库未命中（${summary.missDetail}）→ 已由大模型补答`;
+        qaMissBarEl.style.display = "block";
+      } else {
+        qaMissBarEl.style.display = "none";
+      }
+    }
+    if (qaFallbackBtnEl) {
+      qaFallbackBtnEl.style.display = isMiss ? "inline-flex" : "none";
+    }
+
+    if (parsed?.fallback) {
       qaAnswerValEl.textContent = parsed.answer || "...";
       qaTypeBadgeEl.textContent = badgeExtra || "结果";
       qaReasonEl.style.display = "none";
@@ -1356,16 +1595,16 @@
       return;
     }
 
-    qaAnswerValEl.textContent = parsed.answer || "...";
-    qaTypeBadgeEl.textContent = [parsed.qtype || "识别中", badgeExtra].filter(Boolean).join(" · ");
+    qaAnswerValEl.textContent = isMiss ? (parsed?.answer || "仅题库未命中") : (parsed?.answer || "...");
+    qaTypeBadgeEl.textContent = parsed?.qtype || (isMiss ? "零模型消耗" : "识别中");
 
-    if (parsed.reason) {
+    if (parsed?.reason) {
       qaReasonEl.style.display = "block";
-      renderSafeFormattedText(qaReasonEl, "解析：" + parsed.reason);
+      renderSafeFormattedText(qaReasonEl, parsed.reason);
     } else {
       qaReasonEl.style.display = "none";
     }
-    renderSafeFormattedText(qaQuestionEl, parsed.question || (summary ? "" : "正在输出题干…"));
+    renderSafeFormattedText(qaQuestionEl, parsed?.question || (summary ? "" : "正在输出题干…"));
   }
 
   function renderStatus(text, isError = false) {
@@ -1418,6 +1657,11 @@
       qaAnswerCardEl = null;
       qaAnswerValEl = null;
       qaTypeBadgeEl = null;
+      qaSourcePillEl = null;
+      qaCopyBtnEl = null;
+      qaMapBarEl = null;
+      qaMissBarEl = null;
+      qaFallbackBtnEl = null;
       qaReasonEl = null;
       qaQuestionEl = null;
       qaStatusEl = null;
@@ -1428,6 +1672,10 @@
       qaBackupBtnEl = null;
       directAnswerEl = null;
       directSubEl = null;
+      directSourcePillEl = null;
+      directMapBarEl = null;
+      directFallbackBtnEl = null;
+      directCopyBtnEl = null;
       directAutoBtnEl = null;
       directTierBtnEl = null;
       directBackupBtnEl = null;
@@ -1718,40 +1966,77 @@
         * { box-sizing: border-box; }
         .theme-light {
           --idle-opacity: 0.72;
-          --card-bg: rgba(255, 255, 255, 0.96);
-          --card-border: #e5e7eb;
-          --header-bg: #f9fafb;
-          --text-main: #4b5563;
-          --text-strong: #374151;
-          --text-muted: #9ca3af;
-          --accent: #5d5fef;
-          --accent-soft: rgba(93, 95, 239, 0.08);
-          --hover-bg: rgba(0, 0, 0, 0.05);
-          --code-bg: #f3f4f6;
-          --code-text: #4338ca;
-          --dot-bg: rgba(156, 163, 175, 0.45);
+          --glass-bg: rgba(255, 255, 255, 0.86);
+          --card-bg: #ffffff;
+          --card-border: rgba(15, 23, 42, 0.11);
+          --top-highlight: rgba(255, 255, 255, 0.92);
+          --header-bg: rgba(248, 250, 252, 0.82);
+          --text-main: #475569;
+          --text-strong: #0f172a;
+          --text-muted: #64748b;
+          --accent: #3b5bdb;
+          --accent-soft: rgba(59, 91, 219, 0.10);
+          --hover-bg: rgba(15, 23, 42, 0.06);
+          --code-bg: #f1f5f9;
+          --code-text: #3730a3;
+          --dot-bg: rgba(100, 116, 139, 0.45);
+          --shadow: 0 12px 32px rgba(15, 23, 42, 0.12);
+          --bank-bg: rgba(16, 185, 129, 0.13);
+          --bank-fg: #047857;
+          --hybrid-bg: rgba(59, 91, 219, 0.13);
+          --hybrid-fg: #1d4ed8;
+          --model-bg: rgba(139, 92, 246, 0.13);
+          --model-fg: #6d28d9;
+          --miss-bg: rgba(245, 158, 11, 0.14);
+          --miss-fg: #b45309;
         }
         .theme-footer {
           --idle-opacity: 0.72;
-          --card-bg: rgba(28, 28, 32, 0.95);
-          --card-border: rgba(255, 255, 255, 0.11);
+          --glass-bg: rgba(21, 24, 33, 0.84);
+          --card-bg: #151821;
+          --card-border: rgba(255, 255, 255, 0.13);
+          --top-highlight: rgba(255, 255, 255, 0.16);
           --header-bg: rgba(255, 255, 255, 0.04);
-          --text-main: #a1a1aa;
-          --text-strong: #e4e4e7;
-          --text-muted: #71717a;
-          --accent: #a5b4fc;
-          --accent-soft: rgba(165, 180, 252, 0.1);
+          --text-main: #cbd5e1;
+          --text-strong: #f8fafc;
+          --text-muted: #94a3b8;
+          --accent: #7c93ff;
+          --accent-soft: rgba(124, 147, 255, 0.14);
           --hover-bg: rgba(255, 255, 255, 0.09);
-          --code-bg: rgba(0, 0, 0, 0.4);
+          --code-bg: rgba(14, 16, 21, 0.75);
           --code-text: #c7d2fe;
-          --dot-bg: rgba(161, 161, 170, 0.35);
+          --dot-bg: rgba(148, 163, 184, 0.4);
+          --shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
+          --bank-bg: rgba(16, 185, 129, 0.16);
+          --bank-fg: #34d399;
+          --hybrid-bg: rgba(91, 124, 250, 0.18);
+          --hybrid-fg: #93c5fd;
+          --model-bg: rgba(167, 139, 250, 0.18);
+          --model-fg: #c4b5fd;
+          --miss-bg: rgba(245, 158, 11, 0.18);
+          --miss-fg: #fbbf24;
         }
 
         @keyframes subtlePulse {
-          0% { opacity: 1; transform: scale(1.06); }
+          0% { opacity: 1; transform: scale(1.04); }
           100% { opacity: 1; transform: scale(1); }
         }
-        .ready-pulse { animation: subtlePulse 0.35s ease-out; }
+        .ready-pulse { animation: subtlePulse 0.3s ease-out; }
+
+        .src-pill {
+          display: none;
+          align-items: center;
+          padding: 1px 6px;
+          border-radius: 999px;
+          font-size: 10px;
+          font-weight: 650;
+          letter-spacing: 0.01em;
+          white-space: nowrap;
+        }
+        .src-bank { background: var(--bank-bg); color: var(--bank-fg); }
+        .src-hybrid { background: var(--hybrid-bg); color: var(--hybrid-fg); }
+        .src-model { background: var(--model-bg); color: var(--model-fg); }
+        .src-miss { background: var(--miss-bg); color: var(--miss-fg); }
 
         .stealth-fab {
           position: fixed;
@@ -1766,14 +2051,17 @@
           border: 1px solid transparent;
           font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
           font-size: 11px;
+          font-variant-numeric: tabular-nums;
           user-select: none;
           transition: all 0.18s ease;
         }
         .stealth-fab:hover {
-          padding: 3px 6px;
-          background: var(--card-bg);
+          padding: 4px 8px;
+          background: var(--glass-bg);
+          backdrop-filter: blur(20px) saturate(165%);
+          -webkit-backdrop-filter: blur(20px) saturate(165%);
           border-color: var(--card-border);
-          box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+          box-shadow: var(--shadow), inset 0 1px 0 var(--top-highlight);
         }
         .idle-dot {
           width: 9px;
@@ -1788,11 +2076,11 @@
           background: #f59e0b;
           box-shadow: 0 0 6px rgba(245, 158, 11, 0.7);
         }
-        .fab-menu { display: none; align-items: center; gap: 2px; margin-left: 5px; }
+        .fab-menu { display: none; align-items: center; gap: 3px; margin-left: 6px; }
         .stealth-fab:hover .fab-menu { display: flex; }
         .fab-act {
           padding: 2px 6px;
-          border-radius: 4px;
+          border-radius: 6px;
           color: var(--text-main);
           cursor: pointer;
           white-space: nowrap;
@@ -1804,60 +2092,63 @@
           pointer-events: auto;
           display: none;
           flex-direction: column;
-          align-items: center;
-          min-width: 54px;
-          max-width: 320px;
-          padding: 4px 9px;
-          border-radius: 6px;
-          background: transparent;
-          border: 1px solid transparent;
+          align-items: flex-start;
+          min-width: 72px;
+          max-width: 340px;
+          padding: 6px 11px;
+          border-radius: 12px;
+          background: var(--glass-bg);
+          backdrop-filter: blur(20px) saturate(165%);
+          -webkit-backdrop-filter: blur(20px) saturate(165%);
+          border: 1px solid var(--card-border);
+          box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14), inset 0 1px 0 var(--top-highlight);
           font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+          font-variant-numeric: tabular-nums;
           user-select: none;
           touch-action: none;
           cursor: grab;
           opacity: var(--idle-opacity);
-          transition: opacity 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+          transition: opacity 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
         }
         .direct-panel.surface-dark {
-          --dp-text: #a1a1aa;
-          --dp-text-hover: #f4f4f5;
-          --dp-sub: #7c7c85;
-          --dp-bg-hover: rgba(32, 32, 36, 0.96);
-          --dp-border-hover: rgba(255, 255, 255, 0.16);
-          --dp-btn: #a1a1aa;
+          --dp-text: #e2e8f0;
+          --dp-text-hover: #ffffff;
+          --dp-sub: #94a3b8;
+          --dp-bg-hover: rgba(21, 24, 33, 0.94);
+          --dp-border-hover: rgba(255, 255, 255, 0.18);
+          --dp-btn: #cbd5e1;
           --dp-btn-hover-bg: rgba(255, 255, 255, 0.12);
           --dp-btn-hover-txt: #ffffff;
         }
         .direct-panel.surface-light {
-          --dp-text: #7b818c;
-          --dp-text-hover: #374151;
-          --dp-sub: #9ca3af;
-          --dp-bg-hover: rgba(255, 255, 255, 0.96);
-          --dp-border-hover: #e5e7eb;
-          --dp-btn: #6b7280;
-          --dp-btn-hover-bg: rgba(0, 0, 0, 0.06);
-          --dp-btn-hover-txt: #111827;
+          --dp-text: #1e293b;
+          --dp-text-hover: #0f172a;
+          --dp-sub: #64748b;
+          --dp-bg-hover: rgba(255, 255, 255, 0.95);
+          --dp-border-hover: rgba(15, 23, 42, 0.14);
+          --dp-btn: #475569;
+          --dp-btn-hover-bg: rgba(15, 23, 42, 0.06);
+          --dp-btn-hover-txt: #0f172a;
         }
-        .hover-reveal .direct-panel { opacity: 0.1; }
+        .hover-reveal .direct-panel { opacity: 0.12; }
         .direct-panel:hover,
         .direct-panel.is-dragging {
           opacity: 1 !important;
           background: var(--dp-bg-hover);
           border-color: var(--dp-border-hover);
-          box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
+          box-shadow: var(--shadow), inset 0 1px 0 var(--top-highlight);
         }
         .direct-panel.is-dragging {
           cursor: grabbing !important;
           border-style: dashed !important;
-          border-color: #818cf8 !important;
+          border-color: var(--accent) !important;
         }
         .direct-panel.stale .direct-answer { text-decoration: line-through; opacity: 0.5; }
         .direct-row {
           display: flex;
-          align-items: baseline;
-          gap: 5px;
+          align-items: center;
+          gap: 6px;
           width: 100%;
-          justify-content: center;
           pointer-events: none;
         }
         .direct-dot {
@@ -1865,22 +2156,47 @@
           height: 5px;
           border-radius: 50%;
           background: transparent;
-          align-self: center;
           flex-shrink: 0;
         }
         .direct-dot.warn { background: #f59e0b; }
         .direct-answer {
-          font-size: 14px;
-          font-weight: 600;
+          font-size: 15px;
+          font-weight: 700;
           color: var(--dp-text);
-          letter-spacing: 0.5px;
-          line-height: 1.35;
+          letter-spacing: 0.4px;
+          line-height: 1.3;
+          font-variant-numeric: tabular-nums;
           overflow-wrap: anywhere;
         }
         .direct-panel:hover .direct-answer,
         .direct-panel.is-dragging .direct-answer { color: var(--dp-text-hover); }
         .direct-answer.err-text { color: #ef4444 !important; font-size: 12px; }
         .direct-sub { font-size: 10.5px; color: var(--dp-sub); white-space: nowrap; }
+        .direct-map-bar {
+          display: none;
+          margin-top: 3px;
+          padding: 2px 6px;
+          border-radius: 6px;
+          background: var(--miss-bg);
+          color: var(--miss-fg);
+          font-size: 10.5px;
+          line-height: 1.35;
+          max-width: 316px;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .direct-fallback-btn {
+          display: none;
+          margin-top: 4px;
+          padding: 2px 8px;
+          border-radius: 6px;
+          background: var(--accent);
+          color: #ffffff;
+          font-size: 10.5px;
+          font-weight: 600;
+          cursor: pointer;
+        }
         .direct-tools {
           display: none;
           position: absolute;
@@ -1888,16 +2204,18 @@
           transform: translateX(-50%);
           align-items: center;
           gap: 2px;
-          padding: 3px 6px;
-          border-radius: 6px;
+          padding: 4px 7px;
+          border-radius: 10px;
           background: var(--dp-bg-hover);
+          backdrop-filter: blur(20px) saturate(165%);
+          -webkit-backdrop-filter: blur(20px) saturate(165%);
           border: 1px solid var(--dp-border-hover);
-          box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+          box-shadow: var(--shadow);
           white-space: nowrap;
           z-index: 5;
         }
-        .direct-panel.tools-up .direct-tools { bottom: calc(100% + 4px); }
-        .direct-panel.tools-down .direct-tools { top: calc(100% + 4px); }
+        .direct-panel.tools-up .direct-tools { bottom: calc(100% + 5px); }
+        .direct-panel.tools-down .direct-tools { top: calc(100% + 5px); }
         .direct-tools::after { content: ""; position: absolute; left: 0; right: 0; height: 8px; }
         .direct-panel.tools-up .direct-tools::after { top: 100%; }
         .direct-panel.tools-down .direct-tools::after { bottom: 100%; }
@@ -1911,16 +2229,19 @@
           right: 16px;
           bottom: 74px;
           pointer-events: auto;
-          width: 356px;
+          width: 368px;
           max-width: calc(100vw - 24px);
           max-height: 74vh;
-          background: var(--card-bg);
+          background: var(--glass-bg);
+          backdrop-filter: blur(20px) saturate(165%);
+          -webkit-backdrop-filter: blur(20px) saturate(165%);
           color: var(--text-main);
           border: 1px solid var(--card-border);
-          border-radius: 6px;
-          box-shadow: 0 2px 14px rgba(0, 0, 0, 0.1);
+          border-radius: 12px;
+          box-shadow: var(--shadow), inset 0 1px 0 var(--top-highlight);
           font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
           font-size: 12.5px;
+          font-variant-numeric: tabular-nums;
           line-height: 1.55;
           display: none;
           flex-direction: column;
@@ -1929,12 +2250,12 @@
           opacity: var(--idle-opacity);
           transition: opacity 0.18s ease;
         }
-        .hover-reveal .qa-panel { opacity: 0.08; }
+        .hover-reveal .qa-panel { opacity: 0.1; }
         .qa-panel:hover,
         .qa-panel.is-dragging { opacity: 1 !important; }
-        .qa-panel.is-dragging { border: 1px dashed #818cf8 !important; }
+        .qa-panel.is-dragging { border: 1px dashed var(--accent) !important; }
         .header {
-          padding: 6px 9px;
+          padding: 7px 10px;
           background: var(--header-bg);
           border-bottom: 1px solid var(--card-border);
           display: flex;
@@ -1942,62 +2263,121 @@
           align-items: center;
           cursor: grab;
           touch-action: none;
-          gap: 4px;
+          gap: 6px;
         }
-        .title { font-weight: 600; font-size: 11.5px; color: var(--text-main); white-space: nowrap; }
+        .title-wrap { display: flex; align-items: center; gap: 6px; min-width: 0; }
+        .title { font-weight: 650; font-size: 11.5px; color: var(--text-strong); white-space: nowrap; }
         .actions { display: flex; gap: 2px; align-items: center; }
         .icon-btn {
           cursor: pointer;
           color: var(--text-muted);
-          padding: 2px 5px;
-          border-radius: 4px;
+          padding: 2px 6px;
+          border-radius: 6px;
           font-size: 11px;
           transition: background 0.15s, color 0.15s;
           white-space: nowrap;
         }
         .icon-btn:hover { color: var(--text-strong); background: var(--hover-bg); }
-        .icon-btn.auto-btn.on { color: #d97706; background: rgba(245, 158, 11, 0.14); font-weight: 600; }
-        .icon-btn.tier-active { color: #6366f1; background: rgba(99, 102, 241, 0.12); font-weight: 600; }
-        .qa-content { padding: 9px 11px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+        .icon-btn.auto-btn.on { color: var(--bank-fg); background: var(--bank-bg); font-weight: 600; }
+        .icon-btn.tier-active { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+        .qa-content { padding: 10px 11px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
         .qa-status {
           font-size: 11px;
           color: var(--text-muted);
-          padding: 4px 7px;
-          border-radius: 4px;
-          background: var(--header-bg);
+          padding: 5px 8px;
+          border-radius: 8px;
+          background: var(--card-bg);
+          border: 1px solid var(--card-border);
           display: none;
           overflow-wrap: anywhere;
         }
         .qa-status.err-status { color: #ef4444; }
         .answer-card {
-          padding: 8px 10px;
-          border-radius: 5px;
-          background: var(--accent-soft);
+          padding: 10px 11px;
+          border-radius: 10px;
+          background: var(--card-bg);
           border: 1px solid var(--card-border);
           transition: opacity 0.2s;
         }
         .answer-card.stale { opacity: 0.45; }
-        .card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 3px; }
+        .card-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 5px; }
+        .card-head-left { display: flex; align-items: center; gap: 5px; }
         .card-label { font-size: 11px; font-weight: 600; color: var(--text-muted); }
-        .type-badge { font-size: 10px; color: var(--accent); background: var(--accent-soft); padding: 1px 6px; border-radius: 99px; }
-        .answer-val { font-size: 17px; font-weight: 700; color: var(--accent); letter-spacing: 0.6px; line-height: 1.3; overflow-wrap: anywhere; }
-        .answer-reason { margin-top: 5px; font-size: 11.5px; color: var(--text-main); line-height: 1.48; display: none; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
-        .question-card { padding: 7px 9px; border-radius: 5px; background: var(--header-bg); border: 1px solid var(--card-border); }
-        .question-body { margin-top: 3px; font-size: 12px; color: var(--text-strong); white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; max-height: 32vh; overflow-y: auto; }
+        .type-badge { font-size: 10px; color: var(--accent); background: var(--accent-soft); padding: 1px 7px; border-radius: 99px; font-weight: 600; }
+        .answer-val {
+          font-size: 20px;
+          font-weight: 750;
+          color: var(--text-strong);
+          letter-spacing: 0.4px;
+          line-height: 1.25;
+          font-variant-numeric: tabular-nums;
+          overflow-wrap: anywhere;
+        }
+        .map-verify-bar {
+          display: none;
+          margin-top: 6px;
+          padding: 5px 8px;
+          border-radius: 7px;
+          background: var(--miss-bg);
+          color: var(--miss-fg);
+          font-size: 11px;
+          font-weight: 600;
+          line-height: 1.4;
+          overflow-wrap: anywhere;
+        }
+        .miss-diag-bar {
+          display: none;
+          margin-top: 6px;
+          padding: 5px 8px;
+          border-radius: 7px;
+          background: var(--header-bg);
+          border: 1px solid var(--card-border);
+          color: var(--text-main);
+          font-size: 11px;
+          line-height: 1.4;
+        }
+        .fallback-model-btn {
+          display: none;
+          margin-top: 7px;
+          padding: 5px 10px;
+          border-radius: 7px;
+          background: var(--accent);
+          color: #ffffff;
+          font-size: 11.5px;
+          font-weight: 600;
+          cursor: pointer;
+          align-items: center;
+          gap: 4px;
+        }
+        .fallback-model-btn:hover { opacity: 0.92; }
+        .answer-reason {
+          margin-top: 6px;
+          padding-top: 6px;
+          border-top: 1px dashed var(--card-border);
+          font-size: 11.5px;
+          color: var(--text-main);
+          line-height: 1.5;
+          display: none;
+          white-space: pre-wrap;
+          overflow-wrap: anywhere;
+          word-break: break-word;
+        }
+        .question-card { padding: 8px 10px; border-radius: 10px; background: var(--card-bg); border: 1px solid var(--card-border); }
+        .question-body { margin-top: 3px; font-size: 11.5px; color: var(--text-main); white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; max-height: 28vh; overflow-y: auto; }
         .inline-code {
           font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
           font-size: 11px;
           background: var(--code-bg);
           color: var(--code-text);
           padding: 1px 4px;
-          border-radius: 3px;
+          border-radius: 4px;
           overflow-wrap: anywhere;
           word-break: break-all;
         }
         .code-block {
           margin: 5px 0;
           padding: 6px 8px;
-          border-radius: 4px;
+          border-radius: 6px;
           background: var(--code-bg);
           border: 1px solid var(--card-border);
           font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -2010,7 +2390,7 @@
           overflow-x: auto;
         }
         .footer {
-          padding: 4px 10px;
+          padding: 5px 10px;
           font-size: 10px;
           color: var(--text-muted);
           border-top: 1px solid var(--card-border);
@@ -2036,30 +2416,37 @@
       <div class="direct-panel surface-dark tools-up" id="directPanel" title="按住左键可全屏自由拖动">
         <div class="direct-row" id="directDragHeader">
           <span class="direct-dot" id="directDot"></span>
+          <span class="src-pill" id="directSourcePill"></span>
           <span class="direct-answer" id="directAnswer">·</span>
           <span class="direct-sub" id="directSub"></span>
         </div>
+        <div class="direct-map-bar" id="directMapBar"></div>
+        <span class="direct-fallback-btn icon-btn" id="directFallbackBtn" title="当前为仅题库模式未命中，点击改用大模型解答此题">改用大模型解答</span>
         <div class="direct-tools">
+          <span class="icon-btn" id="directCopyBtn" title="复制答案">复制</span>
           <span class="icon-btn" id="directTierBtn">档:默认</span>
           <span class="icon-btn auto-btn" id="directAutoBtn">自动</span>
           <span class="icon-btn" id="directFullBtn" title="绕过缓存强制重搜">重搜</span>
           <span class="icon-btn" id="directBackupBtn" title="改用备用模型重搜" style="display:none;">备线</span>
           <span class="icon-btn" id="directCropBtn" title="框选单题">框选</span>
-          <span class="icon-btn" id="directToQaBtn" title="切换题目+答案卡片">题+答</span>
+          <span class="icon-btn" id="directToQaBtn" title="切换题目+答案卡片">解析</span>
           <span class="icon-btn" id="directCloseBtn" title="隐藏">✕</span>
         </div>
       </div>
 
       <div class="qa-panel" id="qaPanel">
         <div class="header" id="qaDragHeader">
-          <span class="title">参考说明</span>
+          <div class="title-wrap">
+            <span class="title">知微 · 参考</span>
+            <span class="src-pill" id="qaSourcePill"></span>
+          </div>
           <div class="actions">
             <span class="icon-btn" id="qaTierBtn">档:默认</span>
             <span class="icon-btn auto-btn" id="qaAutoBtn">自动</span>
             <span class="icon-btn" id="qaFullBtn" title="绕过缓存强制重搜">重搜</span>
             <span class="icon-btn" id="qaBackupBtn" title="改用备用模型重搜" style="display:none;">备线</span>
             <span class="icon-btn" id="qaCropBtn" title="框选单题">框选</span>
-            <span class="icon-btn" id="qaToDirectBtn" title="切换隐形纯答案">隐形</span>
+            <span class="icon-btn" id="qaToDirectBtn" title="切换紧凑纯答案">精简</span>
             <span class="icon-btn" id="qaCloseBtn" title="隐藏">✕</span>
           </div>
         </div>
@@ -2067,10 +2454,16 @@
           <div class="qa-status" id="qaStatus"></div>
           <div class="answer-card" id="qaAnswerCard">
             <div class="card-head">
-              <span class="card-label">结果</span>
-              <span class="type-badge" id="qaTypeBadge">就绪</span>
+              <div class="card-head-left">
+                <span class="card-label">结果</span>
+                <span class="type-badge" id="qaTypeBadge">就绪</span>
+              </div>
+              <span class="icon-btn" id="qaCopyBtn" title="复制当前答案">复制</span>
             </div>
             <div class="answer-val" id="qaAnswerVal">—</div>
+            <div class="map-verify-bar" id="qaMapBar"></div>
+            <div class="miss-diag-bar" id="qaMissBar"></div>
+            <span class="fallback-model-btn icon-btn" id="qaFallbackBtn">改用大模型解答此题</span>
             <div class="answer-reason" id="qaReason"></div>
           </div>
           <div class="question-card">
@@ -2096,6 +2489,11 @@
     qaAnswerCardEl = shadow.getElementById("qaAnswerCard");
     qaAnswerValEl = shadow.getElementById("qaAnswerVal");
     qaTypeBadgeEl = shadow.getElementById("qaTypeBadge");
+    qaSourcePillEl = shadow.getElementById("qaSourcePill");
+    qaCopyBtnEl = shadow.getElementById("qaCopyBtn");
+    qaMapBarEl = shadow.getElementById("qaMapBar");
+    qaMissBarEl = shadow.getElementById("qaMissBar");
+    qaFallbackBtnEl = shadow.getElementById("qaFallbackBtn");
     qaReasonEl = shadow.getElementById("qaReason");
     qaQuestionEl = shadow.getElementById("qaQuestion");
     qaStatusEl = shadow.getElementById("qaStatus");
@@ -2107,6 +2505,10 @@
 
     directAnswerEl = shadow.getElementById("directAnswer");
     directSubEl = shadow.getElementById("directSub");
+    directSourcePillEl = shadow.getElementById("directSourcePill");
+    directMapBarEl = shadow.getElementById("directMapBar");
+    directFallbackBtnEl = shadow.getElementById("directFallbackBtn");
+    directCopyBtnEl = shadow.getElementById("directCopyBtn");
     directAutoBtnEl = shadow.getElementById("directAutoBtn");
     directTierBtnEl = shadow.getElementById("directTierBtn");
     directBackupBtnEl = shadow.getElementById("directBackupBtn");
@@ -2201,6 +2603,18 @@
     };
     qaTierBtnEl.addEventListener("click", cycleTier);
     directTierBtnEl.addEventListener("click", cycleTier);
+
+    const copyLatestAnswer = () => {
+      const txt = lastOutput?.summary?.answer || directAnswerEl?.textContent || qaAnswerValEl?.textContent || "";
+      const clean = String(txt).trim();
+      if (!clean || clean === "·" || clean === "—") return;
+      navigator.clipboard?.writeText(clean).then(() => showTransientHint("已复制答案")).catch(() => {});
+    };
+    qaCopyBtnEl?.addEventListener("click", copyLatestAnswer);
+    directCopyBtnEl?.addEventListener("click", copyLatestAnswer);
+    const triggerFallbackModel = () => triggerSolve(null, { forceFresh: true, forceModelOverride: true, triggerLabel: "大模型补答" });
+    qaFallbackBtnEl?.addEventListener("click", triggerFallbackModel);
+    directFallbackBtnEl?.addEventListener("click", triggerFallbackModel);
 
     shadow.getElementById("qaFullBtn").addEventListener("click", () => triggerSolve(null, { forceFresh: true }));
     shadow.getElementById("qaBackupBtn").addEventListener("click", () => triggerSolve(null, { forceFresh: true, preferBackup: true, triggerLabel: "备线" }));
@@ -2345,6 +2759,7 @@
     if (isAuto && !cfgAutoRecognize) return;
     const forceFresh = !!opts.forceFresh;
     const preferBackup = !!opts.preferBackup;
+    const forceModelOverride = !!opts.forceModelOverride;
     const triggerLabel = opts.triggerLabel || "";
 
     if (clickSolveTimer) {
@@ -2381,10 +2796,10 @@
       : "";
     const activeMode = cfgDisplayMode;
     const activeCacheGeneration = cacheGeneration;
-    const cacheKey = snapState.key ? `${cfgQuestionLayout}|${activeMode}|${snapState.key}|${optionSig}` : "";
+    const cacheKey = snapState.key ? `${cfgSolveMode}|${cfgQuestionLayout}|${activeMode}|${snapState.key}|${optionSig}` : "";
 
-    // 缓存只复用同一布局与同一选项顺序下的完整识题，手动框选有自己独立的输入范围。
-    if (!manualCropInfo && !forceFresh && !preferBackup && cfgUseCache && cacheKey && sessionAnswerCache.has(cacheKey)) {
+    // 缓存只复用同一策略、布局与选项顺序下的完整识题，手动框选和强制大模型有独立范围。
+    if (!manualCropInfo && !forceFresh && !preferBackup && !forceModelOverride && cfgUseCache && cacheKey && sessionAnswerCache.has(cacheKey)) {
       const cached = sessionAnswerCache.get(cacheKey);
       isSolving = false;
       capturePending = false;
@@ -2521,6 +2936,20 @@
           if (!questionObserver && cfgDetectSwitch) startQuestionObserver();
           presentOutput(true);
           closeSolvePort();
+        } else if (msg.type === "MISS") {
+          isSolving = false;
+          capturePending = false;
+          activeSolveKey = "";
+          activeSolveIsAuto = false;
+          lastOutput = {
+            status: "done",
+            rawText: msg.summary?.raw || "",
+            summary: msg.summary,
+            badgeExtra: msg.badgeExtra || "未命中"
+          };
+          previousCommittedOutput = { ...lastOutput };
+          presentOutput(true);
+          closeSolvePort();
         } else if (msg.type === "ERROR") {
           fail(msg.error);
           closeSolvePort();
@@ -2533,6 +2962,8 @@
         cropSource,
         detectedMulti: !!snapState.isMultiVisible,
         displayMode: activeMode,
+        solveMode: cfgSolveMode,
+        forceModelOverride,
         extractedQuestions,
         isAuto,
         preferBackup,
@@ -2734,6 +3165,11 @@
       });
     } else if (msg.action === "CLEAR_CACHE") {
       clearAnswerCache();
+      sendResponse({ ok: true });
+    } else if (msg.action === "FORCE_SOLVE_MODEL") {
+      cfgExamOnly = false;
+      isBossHidden = false;
+      triggerSolve(null, { forceFresh: true, forceModelOverride: true, triggerLabel: "大模型补答" });
       sendResponse({ ok: true });
     } else if (msg.action === "TOGGLE_PANEL") {
       cfgExamOnly = false;
@@ -2952,6 +3388,7 @@
       "outputChannel",
       "resultOutput",
       "displayMode",
+      "solveMode",
       "questionLayout",
       "stealthTheme",
       "stealthOpacity",
@@ -2980,6 +3417,7 @@
       cfgOutput = readResultOutput(outputSettings);
       applyModelSettings(data.apiConfig);
       cfgDisplayMode = data.displayMode === "qa" ? "qa" : "answer_only";
+      cfgSolveMode = ["bank_only", "hybrid", "model_only"].includes(data.solveMode) ? data.solveMode : "hybrid";
       cfgQuestionLayout = ["auto", "single", "multi"].includes(data.questionLayout) ? data.questionLayout : "auto";
       cfgTheme = ["auto", "light", "footer"].includes(data.stealthTheme) ? data.stealthTheme : "auto";
       cfgOpacity = typeof data.stealthOpacity === "number" ? data.stealthOpacity : 72;
@@ -3031,7 +3469,12 @@
     if (changes.apiConfig) {
       applyModelSettings(changes.apiConfig.newValue);
     }
-    if (changes.apiConfig || changes.syllabusMode || changes.customPrompt || changes.questionBankRevision) clearAnswerCache();
+    if (changes.apiConfig || changes.syllabusMode || changes.customPrompt || changes.questionBankRevision || changes.solveMode) clearAnswerCache();
+    if (changes.solveMode) {
+      cfgSolveMode = ["bank_only", "hybrid", "model_only"].includes(changes.solveMode.newValue)
+        ? changes.solveMode.newValue
+        : "hybrid";
+    }
     if (changes.questionLayout) {
       cfgQuestionLayout = ["auto", "single", "multi"].includes(changes.questionLayout.newValue)
         ? changes.questionLayout.newValue

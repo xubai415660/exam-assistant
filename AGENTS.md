@@ -8,14 +8,24 @@
 
 **知微 · Lucid** 是跨平台（macOS 12+ / Windows 10 2004+ / 11）智能识题、本地题库与模型 Token 观测工作台，采用「**桌面端中枢 + 浏览器插件 + 安卓 APK 零终端协同**」架构。
 
-**唯一需求、设计与架构基准（v1.1）：**
-- 产品需求与验收口径：[prompt/01-PRD-需求文档.md](prompt/01-PRD-需求文档.md)
-- 交互、视觉与设计 Token：[prompt/02-Design-设计文档.md](prompt/02-Design-设计文档.md)
-- 技术架构、Schema、IPC 与里程碑（M1–M7）：[prompt/03-Tech-开发文档.md](prompt/03-Tech-开发文档.md)
+**唯一需求、设计与治理基准（完整导航见 [prompt/00-文档索引与AI阅读导航.md](prompt/00-文档索引与AI阅读导航.md)）：**
+- AI 快速阅读导航：[prompt/00-文档索引与AI阅读导航.md](prompt/00-文档索引与AI阅读导航.md)（新会话首选入口，按任务路由查阅）
+- 产品需求与验收口径（v1.1）：[prompt/01-PRD-需求文档.md](prompt/01-PRD-需求文档.md)
+- 交互、视觉与设计 Token（v1.1）：[prompt/02-Design-设计文档.md](prompt/02-Design-设计文档.md)
+- 技术架构、Schema、IPC 与里程碑（v1.1）：[prompt/03-Tech-开发文档.md](prompt/03-Tech-开发文档.md)
+- 功能台账与迭代变更记录：[prompt/04-功能台账与迭代变更记录.md](prompt/04-功能台账与迭代变更记录.md)
+- 验收测试清单与缺陷追踪：[prompt/05-验收测试清单与缺陷追踪.md](prompt/05-验收测试清单与缺陷追踪.md)
+- 产品与架构决策记录（ADR）：[prompt/06-产品决策记录-ADR.md](prompt/06-产品决策记录-ADR.md)
+- 需求评审、AI 协作与发版 SOP：[prompt/07-需求评审与发版SOP.md](prompt/07-需求评审与发版SOP.md)
 
-**协作原则：**
-- 动手改代码前先核对对应 `prompt/` 文档章节与现有源码，不臆造接口或业务逻辑。
-- 若实现需要调整跨端协议、SQLite Schema 或关键交互，须同步更新 `prompt/` 与 `packages/protocol/`。
+**协作原则（文档同步强制红线）：**
+- 动手改代码前先通过 `prompt/00` 定位对应文档章节与现有源码，不臆造接口或业务逻辑。
+- **每次修改代码、修复缺陷或新增功能后，必须同步核查并维护 `README.md` 与对应 `prompt/` 文档（作为任务完成 DoD 必选项，未同步文档不得视为交付完成）**，并在同一次 `dev` 提交及最终回复中显式记录本次文档维护操作，确保持续可管理、可追溯与跨会话零失忆：
+  - **根目录 `README.md`（每次必检）**：按 `prompt/07-需求评审与发版SOP.md` 第 4 节规范同步更新功能状态、版本、下载/上手路径、命令或截图（严格区分「源码已实现 / 实际已验收 / 安装包已发布」）；若纯内部重构不影响对外说明，须在回复中注明「已核查 `README.md` 无需修改」。
+  - **新增 / 迭代功能**：更新 `prompt/04-功能台账与迭代变更记录.md`（登记或更新 `F-xx` 状态与源码入口 + 追加 Changelog 并记录已维护文档）；若涉及需求口径、界面交互或架构/Schema/IPC 变更，同步更新 `01-PRD` / `02-Design` / `03-Tech` 与 `packages/protocol/`。
+  - **修复缺陷**：更新 `prompt/05-验收测试清单与缺陷追踪.md`（记录根因与复验结果并更新 `BUG-xxx` 状态）及 `04` Changelog。
+  - **重大技术或产品取舍**：更新 `prompt/06-产品决策记录-ADR.md`。
+  - **改动目录结构、脚本命令、环境变量或使用方式**：同步更新 `README.md` 与本文件 `AGENTS.md`。
 
 ---
 
@@ -34,7 +44,7 @@
   - `test:` 测试补充与修复
 - **严禁提交入库的内容**（须始终被 `.gitignore` 覆盖）：
   - `node_modules/`、`dist/`、`apps/desktop/dist/`、`apps/desktop/src-tauri/target/`、`apps/desktop/src-tauri/resources/`
-  - `legacy/anti-record-receiver/.build/`、`.venv/`、`__pycache__/`、`*.pyc`
+  - `.build/`、`.venv/`、`__pycache__/`、`*.pyc`
   - `.env` / `.env.*`、`*.db` / `*.sqlite*`、`*.log`、`*.lucidbackup`、`.DS_Store`
   - 任何明文 API Key、Token、`AppSecret`、密码或私钥
 
@@ -46,22 +56,21 @@
 exam-assistant/
 ├── apps/
 │   ├── desktop/                       # 桌面中枢客户端（Tauri v2 + React 19 + Rust）
-│   ├── extension/                     # Chrome / Edge 扩展（增量新增 desktop-bridge.js）
-│   └── android/                       # Android 预留目录（现阶段复用 releases/ v2.5 APK）
+│   ├── extension/                     # Chrome / Edge 扩展（增量接入 desktop-bridge.js）
+│   └── android/                       # Android 前端单一源（web/）与原生工程预留位
+├── assets/brand/                      # 统一品牌 Logo 母版与多端应用图标资产
 ├── packages/
 │   ├── shared-core/                   # 跨端核心算法 + Golden Tests（@lucid/shared-core）
 │   └── protocol/                      # 三端协议单一事实源（@lucid/protocol）
-├── scripts/                           # 资源同步与插件打包脚本
-├── fixtures/question-banks/           # 开发与测试用示例 .xlsx 题库
+├── scripts/                           # 资源同步、扩展打包与 APK 重打包脚本
 ├── releases/                          # 对外发布包（APK / 插件 ZIP / 桌面安装包）
-├── legacy/anti-record-receiver/       # 【只读归档】旧版 Python/Swift 终端接收脚本
-└── prompt/                            # PRD / Design / Tech 三份 v1.1 文档
+└── prompt/                            # 00–07 需求 / 设计 / 技术 / 台账 / 验收 / ADR / SOP 文档
 ```
 
 **三条硬边界：**
-1. `legacy/anti-record-receiver/` 为历史只读参考目录，**禁止**在其中新增功能（新能力一律在 `apps/desktop/src-tauri/` 原生实现）。
+1. 旧版终端脚本（原 `anti-record-receiver/`）已由桌面端 Rust 引擎完全替代并从工作区移除（仅存于 Git 历史供追溯），**禁止**重新引入 Python 终端脚本或外部黑框依赖。
 2. `apps/desktop/src-tauri/resources/` 为构建同步目录，**禁止**手工修改或提交入库；统一通过 `pnpm sync:assets` 生成。
-3. 示例与测试 `.xlsx` 题库统一放置于 `fixtures/question-banks/`，避免污染仓库根目录。
+3. 品牌素材统一归口 `assets/brand/`，示例或测试 `.xlsx` 题库禁止污染仓库根目录（且严禁提交未脱敏内部题库）。
 
 ---
 
@@ -121,6 +130,7 @@ exam-assistant/
 ## 7. AI Agent 协作注意事项
 
 - **先读后改、最小变更**：只改任务必需文件，避免顺手重构、无关格式化或依赖升级；保留他人已有改动。
+- **代码与文档同批闭环（硬门禁）**：每次改完代码或新增功能，交付前必须自检并同步维护 `README.md`（按 `prompt/07` 第 4 节）及 `prompt/` 对应文档（至少更新 `04-功能台账` 或 `05-缺陷追踪`，涉及需求/设计/接口/命令变更须同步改 `01`/`02`/`03`），且在最终回复与 `04` Changelog 中显式记录本轮文档修改操作（若确属纯内部重构无需改 `README.md` 或 `prompt/`，须明确说明原因）。
 - **保护本地工作状态**：发现端口占用（`18765`/`18766`）、缺少系统权限（屏幕录制/辅助功能）或默认浏览器为 Safari/Firefox 时，一律走显式检测与友好降级提示，严禁静默吞错或绕过系统权限检查。
 - **扩展路径提醒**：若涉及调整 `apps/extension/` 目录位置，须提醒用户在 `chrome://extensions` 中同步重新加载路径。
-- **简洁汇报**：最终回复优先给出结论，列出实际改动文件、验证命令与结果，以及仍需用户决定的事项。
+- **简洁汇报**：最终回复优先给出结论，列出实际改动文件（含同步维护的文档）、验证命令与结果，以及仍需用户决定的事项。

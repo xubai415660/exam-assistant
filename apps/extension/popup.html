@@ -3,47 +3,81 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>知微 · Lucid v2.5</title>
+  <title>知微 · Lucid</title>
   <style>
-    :root {
+    :root,
+    :root[data-theme="dark"] {
       color-scheme: dark;
-      --bg-canvas: #111318;
-      --bg-surface: #171a21;
-      --bg-elevated: #1f242e;
-      --bg-input: #13161d;
-      --border-subtle: #262b36;
-      --border-strong: #373f50;
+      --bg-canvas: #0e1015;
+      --bg-surface: #151821;
+      --bg-elevated: #1c212e;
+      --bg-input: #10131b;
+      --bg-glass: rgba(21, 24, 33, 0.82);
+      --border-subtle: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --top-highlight: rgba(255, 255, 255, 0.14);
       --text-primary: #f1f5f9;
       --text-secondary: #a8b3c4;
-      --text-muted: #8894a8;
-      --accent: #4f6ef7;
-      --accent-hover: #3f5ee8;
-      --accent-soft: rgba(79, 110, 247, 0.14);
+      --text-muted: #7f8da3;
+      --accent: #5b7cfa;
+      --accent-hover: #4c6ef5;
+      --accent-soft: rgba(91, 124, 250, 0.16);
       --accent-text: #c7d2fe;
-      --success: #22c55e;
-      --success-text: #4ade80;
-      --success-soft: rgba(34, 197, 94, 0.12);
-      --warning: #f59e0b;
-      --warning-text: #fbbf24;
+      --emerald: #10b981;
+      --emerald-soft: rgba(16, 185, 129, 0.16);
+      --emerald-text: #34d399;
+      --violet: #8b5cf6;
+      --violet-soft: rgba(139, 92, 246, 0.18);
+      --violet-text: #c4b5fd;
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.16);
+      --amber-text: #fbbf24;
       --danger: #ef4444;
+      --danger-soft: rgba(239, 68, 68, 0.16);
       --danger-text: #f87171;
-      --radius-sm: 6px;
-      --radius-md: 8px;
-      --popup-w: 416px;
-      --popup-h: 580px;
+      --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.24);
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --popup-w: 392px;
+      --popup-h: 594px;
+    }
+
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --bg-canvas: #f8fafc;
+      --bg-surface: #ffffff;
+      --bg-elevated: #f1f5f9;
+      --bg-input: #f8fafc;
+      --bg-glass: rgba(255, 255, 255, 0.84);
+      --border-subtle: rgba(15, 23, 42, 0.08);
+      --border-strong: rgba(15, 23, 42, 0.16);
+      --top-highlight: rgba(255, 255, 255, 0.96);
+      --text-primary: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --accent: #3b5bdb;
+      --accent-hover: #364fc7;
+      --accent-soft: rgba(59, 91, 219, 0.11);
+      --accent-text: #1d4ed8;
+      --emerald: #059669;
+      --emerald-soft: rgba(16, 185, 129, 0.13);
+      --emerald-text: #047857;
+      --violet: #7c3aed;
+      --violet-soft: rgba(124, 58, 237, 0.12);
+      --violet-text: #6d28d9;
+      --amber: #d97706;
+      --amber-soft: rgba(245, 158, 11, 0.14);
+      --amber-text: #b45309;
+      --danger: #dc2626;
+      --danger-soft: rgba(239, 68, 68, 0.11);
+      --danger-text: #b91c1c;
+      --shadow-card: 0 4px 16px rgba(15, 23, 42, 0.06);
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
     [hidden] { display: none !important; }
 
-    html {
-      width: var(--popup-w);
-      height: var(--popup-h);
-      overflow: hidden;
-      background: var(--bg-canvas);
-    }
-
-    body {
+    html, body {
       width: var(--popup-w);
       height: var(--popup-h);
       overflow: hidden;
@@ -69,243 +103,131 @@
       display: flex;
       flex-direction: column;
       overflow: hidden;
-      background: var(--bg-canvas);
+      background:
+        radial-gradient(circle at 12% 0%, rgba(91, 124, 250, 0.14), transparent 42%),
+        radial-gradient(circle at 92% 10%, rgba(16, 185, 129, 0.10), transparent 36%),
+        var(--bg-canvas);
     }
 
+    /* 44px 液态玻璃顶栏 */
     .popup-header {
       flex: 0 0 auto;
       z-index: 20;
-      background: var(--bg-canvas);
-    }
-
-    .popup-body {
-      flex: 1 1 auto;
-      min-height: 0;
-      min-width: 0;
-      margin-right: 4px;
-      overflow-y: auto;
-      overflow-x: hidden;
-      overscroll-behavior: contain;
-      scrollbar-width: thin;
-      scrollbar-color: #373f50 transparent;
-    }
-    .popup-body::-webkit-scrollbar {
-      width: 6px;
-    }
-    .popup-body::-webkit-scrollbar-track {
-      background: transparent;
-    }
-    .popup-body::-webkit-scrollbar-thumb {
-      background: rgba(136, 148, 168, 0.34);
-      border-radius: 999px;
-    }
-    .popup-body::-webkit-scrollbar-thumb:hover {
-      background: rgba(168, 179, 196, 0.56);
-    }
-
-    .popup-footer {
-      flex: 0 0 auto;
-      z-index: 20;
-      background: var(--bg-surface);
-    }
-
-    /* 拖拽调整尺寸手柄 */
-    .resize-handle {
-      position: absolute;
-      z-index: 40;
-      touch-action: none;
-    }
-    .resize-w {
-      top: 0;
-      left: 0;
-      bottom: 14px;
-      width: 5px;
-      cursor: ew-resize;
-    }
-    .resize-e {
-      top: 0;
-      right: 0;
-      bottom: 14px;
-      width: 4px;
-      cursor: ew-resize;
-    }
-    .resize-s {
-      left: 14px;
-      right: 16px;
-      bottom: 0;
-      height: 5px;
-      cursor: ns-resize;
-    }
-    .resize-sw {
-      left: 0;
-      bottom: 0;
-      width: 14px;
-      height: 14px;
-      cursor: nesw-resize;
-    }
-    .resize-se {
-      right: 0;
-      bottom: 0;
-      width: 18px;
-      height: 18px;
-      cursor: nwse-resize;
-    }
-    .resize-se::after {
-      content: "";
-      position: absolute;
-      right: 3px;
-      bottom: 3px;
-      width: 10px;
-      height: 10px;
-      background: linear-gradient(
-        135deg,
-        transparent 0 42%,
-        rgba(136, 148, 168, 0.52) 42% 52%,
-        transparent 52% 68%,
-        rgba(136, 148, 168, 0.52) 68% 78%,
-        transparent 78% 100%
-      );
-      pointer-events: none;
-      transition: opacity 0.14s, filter 0.14s;
-      opacity: 0.72;
-    }
-    .resize-se:hover::after,
-    body.is-resizing .resize-se::after {
-      opacity: 1;
-      filter: brightness(1.35);
-    }
-
-    .ico {
-      width: 13px;
-      height: 13px;
-      flex-shrink: 0;
-      vertical-align: -2px;
-    }
-
-    .header {
-      padding: 10px 14px 9px;
-      background: var(--bg-surface);
-      border-bottom: 1px solid var(--border-subtle);
+      height: 44px;
+      padding: 0 12px;
       display: flex;
+      align-items: center;
       justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .brand { display: flex; align-items: center; gap: 7px; min-width: 0; }
-    .brand-icon { width: 18px; height: 18px; flex-shrink: 0; display: block; }
-    .brand h1 {
-      font-size: 13.5px;
-      font-weight: 650;
-      color: var(--text-primary);
-      letter-spacing: -0.01em;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .ver {
-      font-size: 10.5px;
-      color: var(--text-secondary);
-      background: var(--bg-elevated);
-      border: 1px solid var(--border-subtle);
-      padding: 1px 6px;
-      border-radius: 999px;
-      font-weight: 600;
-      white-space: nowrap;
-      flex-shrink: 0;
-    }
-
-    .header-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-    .bank-link,
-    .check-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      padding: 4px 9px;
-      border-radius: var(--radius-sm);
-      font-size: 11px;
-      font-weight: 600;
-      text-decoration: none;
-      white-space: nowrap;
-      flex-shrink: 0;
-      cursor: pointer;
-      transition: background 0.14s, border-color 0.14s, color 0.14s;
-    }
-    .bank-link {
-      border: 1px solid var(--border-strong);
-      background: var(--bg-elevated);
-      color: var(--text-primary);
-    }
-    .bank-link:hover { background: #272d3a; border-color: #4b5568; }
-    .check-btn {
-      border: 1px solid rgba(34, 197, 94, 0.35);
-      background: var(--success-soft);
-      color: var(--success-text);
-    }
-    .check-btn:hover:not(:disabled) { background: rgba(34, 197, 94, 0.2); }
-    .check-btn:disabled { opacity: 0.55; cursor: not-allowed; }
-
-    /* 自动识别总开关栏（图 1 顶部常驻入口） */
-    .auto-master-bar {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 10px;
-      padding: 8px 14px;
-      background: var(--bg-canvas);
+      gap: 6px;
+      background: var(--bg-glass);
+      backdrop-filter: blur(20px) saturate(165%);
+      -webkit-backdrop-filter: blur(20px) saturate(165%);
       border-bottom: 1px solid var(--border-subtle);
+      box-shadow: inset 0 1px 0 var(--top-highlight);
     }
-    .auto-master-bar.is-on {
-      background: #131917;
-    }
-    .auto-master-info { min-width: 0; flex: 1; }
-    .auto-master-title-row {
+
+    .brand {
       display: flex;
       align-items: center;
       gap: 6px;
+      min-width: 0;
     }
-    .auto-master-title {
-      font-size: 12.5px;
-      font-weight: 650;
-      color: var(--text-primary);
-      white-space: nowrap;
+    .brand-icon {
+      width: 18px;
+      height: 18px;
+      border-radius: 5px;
+      flex-shrink: 0;
     }
-    .auto-master-pill {
-      font-size: 10px;
-      font-weight: 600;
-      padding: 1px 6px;
-      border-radius: 999px;
-      background: var(--bg-elevated);
-      color: var(--text-secondary);
-      border: 1px solid var(--border-subtle);
-      white-space: nowrap;
-    }
-    .auto-master-bar.is-on .auto-master-pill {
-      background: var(--success-soft);
-      color: var(--success-text);
-      border-color: rgba(34, 197, 94, 0.3);
-    }
-    .auto-master-desc {
-      margin-top: 2px;
-      font-size: 10.5px;
-      color: var(--text-muted);
-      line-height: 1.35;
+    .brand h1 {
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .auto-master-bar.is-on .auto-master-desc { color: #86a796; }
 
-    /* 胶囊开关组件 */
+    .header-controls {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+
+    .conn-capsule {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: border-color 0.14s, background 0.14s;
+    }
+    .conn-capsule:hover { border-color: var(--border-strong); color: var(--text-primary); }
+    .conn-capsule.is-connected {
+      background: var(--emerald-soft);
+      border-color: rgba(16, 185, 129, 0.34);
+      color: var(--emerald-text);
+    }
+    .conn-capsule.is-revoked {
+      background: var(--danger-soft);
+      border-color: rgba(239, 68, 68, 0.34);
+      color: var(--danger-text);
+    }
+
+    .icon-circle-btn {
+      width: 26px;
+      height: 26px;
+      border-radius: 999px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 12px;
+      transition: border-color 0.14s, color 0.14s;
+    }
+    .icon-circle-btn:hover { border-color: var(--border-strong); color: var(--text-primary); }
+
+    .auto-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 6px 2px 7px;
+      border-radius: 999px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      cursor: pointer;
+      user-select: none;
+    }
+    .auto-pill.is-on {
+      background: var(--emerald-soft);
+      border-color: rgba(16, 185, 129, 0.35);
+      color: var(--emerald-text);
+    }
+
+    /* 胶囊开关 */
     .switch {
       position: relative;
       display: inline-flex;
       align-items: center;
-      width: 36px;
-      height: 20px;
+      width: 32px;
+      height: 18px;
       flex-shrink: 0;
       cursor: pointer;
     }
+    .switch.sm { width: 28px; height: 16px; }
     .switch input {
       position: absolute;
       z-index: 2;
@@ -316,10 +238,10 @@
       cursor: pointer;
     }
     .switch-track {
-      width: 36px;
-      height: 20px;
+      width: 100%;
+      height: 100%;
       border-radius: 999px;
-      background: #2b313e;
+      background: var(--bg-elevated);
       border: 1px solid var(--border-strong);
       position: relative;
       pointer-events: none;
@@ -330,1248 +252,1324 @@
       position: absolute;
       top: 2px;
       left: 2px;
-      width: 14px;
-      height: 14px;
+      width: 12px;
+      height: 12px;
       border-radius: 50%;
-      background: #cbd5e1;
+      background: var(--text-secondary);
       transition: transform 0.16s, background 0.16s;
     }
+    .switch.sm .switch-track::after { width: 10px; height: 10px; }
     .switch input:checked + .switch-track {
-      background: #16a34a;
-      border-color: #22c55e;
+      background: var(--emerald);
+      border-color: var(--emerald);
     }
     .switch input:checked + .switch-track::after {
-      transform: translateX(16px);
+      transform: translateX(14px);
       background: #ffffff;
     }
-    .switch input:focus-visible + .switch-track {
-      outline: 2px solid var(--accent);
-      outline-offset: 2px;
-    }
+    .switch.sm input:checked + .switch-track::after { transform: translateX(12px); }
 
-    /* 4指标体检灯带 */
-    .health-bar {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 4px;
-      padding: 6px 14px;
-      background: var(--bg-surface);
-      border-bottom: 1px solid var(--border-subtle);
-    }
-    .h-item {
-      display: flex;
-      align-items: center;
-      gap: 5px;
-      font-size: 10.5px;
-      color: var(--text-secondary);
-      overflow: hidden;
-      white-space: nowrap;
-      text-overflow: ellipsis;
-    }
     .h-dot {
       width: 6px;
       height: 6px;
       border-radius: 50%;
-      background: #525b6e;
+      background: var(--text-muted);
       flex-shrink: 0;
     }
-    .h-dot.ok { background: var(--success); }
-    .h-dot.warn { background: var(--warning); }
+    .h-dot.ok { background: var(--emerald); }
+    .h-dot.warn { background: var(--amber); }
     .h-dot.err { background: var(--danger); }
 
-    /* 页签导航（位于中间独立滚动区顶部） */
-    .tabs {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      padding: 2px 10px 0 12px;
-      gap: 4px;
-      background: var(--bg-canvas);
-      border-bottom: 1px solid var(--border-subtle);
+    /* 主滚动体 */
+    .popup-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      padding: 10px 10px 12px 12px;
+      overflow-y: auto;
+      overflow-x: hidden;
+      overscroll-behavior: contain;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      scrollbar-width: thin;
+      scrollbar-color: var(--border-strong) transparent;
     }
-    .tab-btn {
-      min-width: 0;
-      padding: 8px 4px 7px;
-      background: transparent;
-      border: none;
-      border-bottom: 2px solid transparent;
+    .popup-body::-webkit-scrollbar { width: 5px; }
+    .popup-body::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 999px; }
+
+    /* 1. 识题策略三段分段器 */
+    .strategy-card {
+      padding: 8px 9px;
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      box-shadow: var(--shadow-card);
+    }
+    .strategy-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 6px;
+    }
+    .section-kicker {
+      font-size: 11px;
+      font-weight: 650;
       color: var(--text-secondary);
-      font-size: 12px;
-      font-weight: 600;
+      letter-spacing: 0.01em;
+    }
+    .strategy-hint {
+      font-size: 10.5px;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 240px;
+    }
+    .strategy-seg {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 4px;
+      padding: 3px;
+      border-radius: 10px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+    }
+    .strategy-btn {
+      padding: 6px 4px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 11.5px;
+      font-weight: 650;
       cursor: pointer;
-      transition: color 0.14s, border-color 0.14s;
+      white-space: nowrap;
+      transition: background 0.14s, color 0.14s, border-color 0.14s;
+    }
+    .strategy-btn:hover { color: var(--text-primary); }
+    .strategy-btn.active[data-solve-mode="bank_only"] {
+      background: var(--emerald-soft);
+      border-color: rgba(16, 185, 129, 0.42);
+      color: var(--emerald-text);
+    }
+    .strategy-btn.active[data-solve-mode="hybrid"] {
+      background: var(--accent-soft);
+      border-color: rgba(91, 124, 250, 0.45);
+      color: var(--accent-text);
+    }
+    .strategy-btn.active[data-solve-mode="model_only"] {
+      background: var(--violet-soft);
+      border-color: rgba(139, 92, 246, 0.45);
+      color: var(--violet-text);
+    }
+
+    /* 2. 全量同步摘要条 */
+    .sync-card {
+      padding: 8px 10px;
+      border-radius: var(--radius-md);
+      background: var(--bg-glass);
+      backdrop-filter: blur(16px) saturate(150%);
+      -webkit-backdrop-filter: blur(16px) saturate(150%);
+      border: 1px solid var(--border-subtle);
+      box-shadow: inset 0 1px 0 var(--top-highlight);
+    }
+    .sync-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .sync-info {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .sync-primary {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-primary);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .tab-btn:hover { color: var(--text-primary); }
-    .tab-btn.active {
-      color: var(--text-primary);
-      border-bottom-color: var(--accent);
+    .sync-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: 10.5px;
+      color: var(--text-muted);
     }
+    .sync-feedback {
+      color: var(--emerald-text);
+      font-weight: 600;
+    }
+    .sync-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .sync-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 5px 9px;
+      border-radius: 8px;
+      border: 1px solid rgba(91, 124, 250, 0.4);
+      background: var(--accent-soft);
+      color: var(--accent-text);
+      font-size: 11px;
+      font-weight: 650;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.14s, opacity 0.14s;
+    }
+    .sync-btn:hover:not(:disabled) { background: rgba(91, 124, 250, 0.25); }
+    .sync-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .mini-btn {
+      padding: 4px 7px;
+      border-radius: 7px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 10.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .mini-btn:hover:not(:disabled) { color: var(--text-primary); border-color: var(--accent); }
 
-    .tab-pane { display: none; }
-    .tab-pane.active { display: block; }
+    .pair-box {
+      display: flex;
+      gap: 5px;
+      margin-top: 7px;
+      padding-top: 7px;
+      border-top: 1px solid var(--border-subtle);
+    }
+    .pair-box input { flex: 1; min-width: 0; }
 
-    /* 最新结果条 */
-    .latest-banner {
-      margin: 10px 10px 0 14px;
-      padding: 8px 11px;
+    /* 3. 最新结果高对比大卡 */
+    .result-card {
+      padding: 11px 12px;
       border-radius: var(--radius-md);
       background: var(--bg-surface);
       border: 1px solid var(--border-subtle);
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
     }
-    .latest-banner-label {
+    .result-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .result-badges {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+      flex-wrap: wrap;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 650;
+      white-space: nowrap;
+    }
+    .badge-qtype { background: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-subtle); }
+    .badge-bank { background: var(--emerald-soft); color: var(--emerald-text); }
+    .badge-hybrid { background: var(--accent-soft); color: var(--accent-text); }
+    .badge-model { background: var(--violet-soft); color: var(--violet-text); }
+    .badge-miss { background: var(--amber-soft); color: var(--amber-text); }
+    .badge-idle { background: var(--bg-elevated); color: var(--text-muted); }
+
+    .result-head-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
       font-size: 10.5px;
       color: var(--text-muted);
-      font-weight: 600;
     }
-    .latest-result {
+
+    .result-answer {
+      font-size: 26px;
+      font-weight: 750;
+      letter-spacing: -0.01em;
+      line-height: 1.22;
+      color: var(--text-primary);
+      font-variant-numeric: tabular-nums;
       overflow-wrap: anywhere;
       white-space: pre-wrap;
-      margin-top: 3px;
-      font-size: 13px;
-      font-weight: 650;
-      color: var(--success-text);
     }
-    .latest-result.is-idle { color: var(--text-secondary); font-weight: 500; }
+    .result-answer.is-compact { font-size: 18px; line-height: 1.32; }
+    .result-answer.is-idle { font-size: 14px; font-weight: 550; color: var(--text-muted); }
 
-    /* 分区 */
-    .section {
-      padding: 12px 10px 12px 14px;
-      border-bottom: 1px solid var(--border-subtle);
+    .map-verify-bar {
+      padding: 6px 8px;
+      border-radius: 8px;
+      background: var(--amber-soft);
+      border: 1px solid rgba(245, 158, 11, 0.32);
+      color: var(--amber-text);
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1.4;
+      overflow-wrap: anywhere;
     }
-    .section:last-child { border-bottom: none; }
+
+    .miss-diag-bar {
+      padding: 6px 8px;
+      border-radius: 8px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-secondary);
+      font-size: 11px;
+      line-height: 1.42;
+    }
+    .miss-diag-bar.is-miss {
+      background: var(--amber-soft);
+      border-color: rgba(245, 158, 11, 0.3);
+      color: var(--amber-text);
+    }
+
+    .fallback-model-btn {
+      width: 100%;
+      padding: 7px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--accent);
+      background: var(--accent);
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 650;
+      cursor: pointer;
+      transition: background 0.14s;
+    }
+    .fallback-model-btn:hover { background: var(--accent-hover); }
+
+    .result-fold {
+      border-top: 1px dashed var(--border-subtle);
+      padding-top: 6px;
+    }
+    .result-fold summary {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      cursor: pointer;
+      user-select: none;
+    }
+    .result-fold summary:hover { color: var(--text-primary); }
+    .result-fold-body {
+      margin-top: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 150px;
+      overflow-y: auto;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .result-fold-block {
+      padding: 6px 8px;
+      border-radius: 7px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+    }
+    .result-fold-title {
+      font-size: 10.5px;
+      font-weight: 650;
+      color: var(--text-muted);
+      margin-bottom: 2px;
+    }
+
+    /* 4. 快捷主操作栏 */
+    .quick-bar {
+      display: grid;
+      grid-template-columns: 1.25fr 1.1fr auto auto;
+      gap: 6px;
+    }
+    .q-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      padding: 8px 8px;
+      border-radius: 9px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      font-size: 11.5px;
+      font-weight: 650;
+      text-decoration: none;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.14s, border-color 0.14s;
+    }
+    .q-btn:hover { border-color: var(--accent); background: var(--bg-elevated); }
+    .q-btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+    .q-btn.primary:hover { background: var(--accent-hover); }
+    .kbd-mini {
+      font-size: 10px;
+      opacity: 0.78;
+      font-weight: 500;
+    }
+
+    /* 5. 默认折叠低频手风琴分组 */
+    .acc-card {
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      overflow: hidden;
+    }
+    .acc-card > summary {
+      list-style: none;
+      padding: 9px 11px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 650;
+      color: var(--text-primary);
+      cursor: pointer;
+      user-select: none;
+    }
+    .acc-card > summary::-webkit-details-marker { display: none; }
+    .acc-card > summary::before {
+      content: "▸";
+      color: var(--text-muted);
+      font-size: 11px;
+      margin-right: 5px;
+      transition: transform 0.16s;
+    }
+    .acc-card[open] > summary::before { transform: rotate(90deg); }
+    .acc-title-wrap { display: flex; align-items: center; min-width: 0; flex: 1; }
+    .acc-title-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .acc-badge {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--text-muted);
+      background: var(--bg-elevated);
+      padding: 1px 7px;
+      border-radius: 999px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .acc-body {
+      padding: 0 11px 11px;
+      border-top: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .sub-section { padding-top: 9px; border-top: 1px solid var(--border-subtle); }
+    .sub-section:first-child { border-top: none; }
     .sec-head {
       display: flex;
       justify-content: space-between;
       align-items: center;
       gap: 8px;
-      min-width: 0;
-      margin-bottom: 8px;
+      margin-bottom: 7px;
       font-size: 11.5px;
       font-weight: 650;
       color: var(--text-secondary);
     }
-    .link-btn {
-      background: none;
-      border: none;
-      color: var(--accent-text);
-      font-size: 11px;
-      font-weight: 500;
-      cursor: pointer;
-      padding: 0 2px;
-      flex-shrink: 0;
-    }
-    .link-btn:hover { color: #ffffff; text-decoration: underline; }
 
-    /* 表单与按钮 */
-    .presets {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 5px;
-      margin-bottom: 9px;
-    }
-    .preset-btn {
-      min-width: 0;
-      padding: 5px 6px;
-      font-size: 11px;
-      font-weight: 500;
-      border-radius: var(--radius-sm);
-      border: 1px solid var(--border-subtle);
-      background: var(--bg-surface);
-      color: var(--text-secondary);
-      cursor: pointer;
-      text-align: center;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      transition: background 0.14s, border-color 0.14s, color 0.14s;
-    }
-    .preset-btn:hover {
-      background: var(--bg-elevated);
-      border-color: var(--border-strong);
-      color: var(--text-primary);
-    }
-
-    .field { margin-bottom: 9px; }
+    /* 通用表单与按钮 */
+    .ico { width: 13px; height: 13px; flex-shrink: 0; }
+    .field { margin-bottom: 8px; }
     .field:last-child { margin-bottom: 0; }
     .field label {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-      font-size: 11px;
-      color: var(--text-secondary);
       margin-bottom: 4px;
-    }
-    .sub-hint {
-      margin-top: 4px;
-      font-size: 10.5px;
-      color: var(--text-muted);
-      overflow-wrap: anywhere;
-      word-break: break-word;
-      line-height: 1.4;
-    }
-    .input-wrap {
-      position: relative;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      min-width: 0;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
     }
     input[type="text"],
     input[type="password"],
     select,
     textarea {
       width: 100%;
-      max-width: 100%;
-      min-width: 0;
-      padding: 6.5px 9px;
+      padding: 6px 9px;
       border-radius: var(--radius-sm);
       border: 1px solid var(--border-strong);
       background: var(--bg-input);
       color: var(--text-primary);
-      font-size: 12px;
       font-family: inherit;
+      font-size: 12px;
       outline: none;
-      transition: border-color 0.14s;
-    }
-    select option,
-    select optgroup {
-      background: var(--bg-surface);
-      color: var(--text-primary);
     }
     input:focus, select:focus, textarea:focus { border-color: var(--accent); }
-    textarea { resize: vertical; min-height: 68px; line-height: 1.45; }
-
+    textarea { min-height: 68px; resize: vertical; line-height: 1.45; }
+    .input-wrap { position: relative; display: flex; gap: 5px; align-items: center; }
+    .input-wrap input { flex: 1; min-width: 0; }
     .eye-btn {
       position: absolute;
-      right: 6px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      background: none;
+      right: 5px;
+      top: 50%;
+      transform: translateY(-50%);
       border: none;
+      background: transparent;
       color: var(--text-muted);
       cursor: pointer;
       padding: 3px;
+      display: inline-flex;
     }
     .eye-btn:hover { color: var(--text-primary); }
 
-    .model-bar { display: flex; gap: 6px; align-items: center; margin-bottom: 5px; min-width: 0; }
-    .model-bar input { flex: 1; min-width: 0; padding: 5px 8px; font-size: 11px; }
-    .mini-check {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      font-size: 11px;
-      color: var(--text-secondary);
-      white-space: nowrap;
-      cursor: pointer;
-      user-select: none;
+    .sub-hint {
+      margin-top: 4px;
+      font-size: 10.5px;
+      color: var(--text-muted);
+      line-height: 1.4;
+      overflow-wrap: anywhere;
     }
-    .mini-check input { accent-color: var(--accent); cursor: pointer; }
+    .badge-val {
+      font-size: 10.5px;
+      color: var(--accent-text);
+      font-weight: 600;
+    }
+    .desktop-managed-hint {
+      margin-top: 5px;
+      padding: 6px 8px;
+      border-radius: 7px;
+      border: 1px solid rgba(16, 185, 129, 0.34);
+      background: var(--emerald-soft);
+      color: var(--emerald-text);
+      font-size: 11px;
+      line-height: 1.4;
+    }
+    .auto-rules-notice {
+      padding: 6px 8px;
+      border-radius: 7px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-elevated);
+      color: var(--text-muted);
+      font-size: 10.5px;
+      margin-bottom: 6px;
+    }
 
+    .presets {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 4px;
+      margin-bottom: 8px;
+    }
+    .preset-btn {
+      padding: 5px 6px;
+      border-radius: 7px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-elevated);
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .preset-btn:hover { border-color: var(--accent); color: var(--text-primary); }
+
+    .tier-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+    .seg-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+    .seg-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+    .pill {
+      padding: 5px 4px;
+      border-radius: 7px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-elevated);
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pill.active {
+      background: var(--accent-soft);
+      border-color: rgba(91, 124, 250, 0.45);
+      color: var(--accent-text);
+    }
+    .pill.green.active {
+      background: var(--emerald-soft);
+      border-color: rgba(16, 185, 129, 0.45);
+      color: var(--emerald-text);
+    }
+
+    .model-bar { display: flex; gap: 6px; align-items: center; margin-bottom: 5px; }
+    .mini-check { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--text-secondary); white-space: nowrap; cursor: pointer; }
+
+    .btn-row { display: flex; gap: 6px; margin-top: 7px; flex-wrap: wrap; }
     .btn {
       flex: 1;
       min-width: 0;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 5px;
-      padding: 7px 9px;
-      border: 1px solid transparent;
-      border-radius: var(--radius-sm);
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: background 0.14s, border-color 0.14s, opacity 0.14s;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
-    .btn-primary { background: var(--accent); color: #ffffff; }
-    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
-    .btn-secondary {
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
       background: var(--bg-elevated);
       color: var(--text-primary);
-      border-color: var(--border-strong);
-    }
-    .btn-secondary:hover:not(:disabled) { background: #282e3b; }
-    .btn-emerald {
-      background: var(--success-soft);
-      color: var(--success-text);
-      border-color: rgba(34, 197, 94, 0.35);
-    }
-    .btn-emerald:hover:not(:disabled) { background: rgba(34, 197, 94, 0.2); }
-    .btn-danger {
-      background: rgba(239, 68, 68, 0.12);
-      color: var(--danger-text);
-      border-color: rgba(239, 68, 68, 0.32);
-    }
-    .btn-danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.22); }
-    .btn-fetch {
-      flex: 0 0 auto;
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      padding: 6.5px 10px;
-      background: var(--accent-soft);
-      color: var(--accent-text);
-      border: 1px solid rgba(79, 110, 247, 0.38);
-      border-radius: var(--radius-sm);
       font-size: 11.5px;
       font-weight: 600;
       cursor: pointer;
       white-space: nowrap;
     }
-    .btn-fetch:hover:not(:disabled) { background: rgba(79, 110, 247, 0.24); }
-    .btn-fetch:disabled { opacity: 0.5; cursor: not-allowed; }
-    .btn-row { display: flex; gap: 7px; margin-top: 8px; }
-
-    /* 分段选择器 */
-    .tier-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
-    .seg-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
-    .seg-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-    .pill {
-      min-width: 0;
-      padding: 5px 4px;
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+    .btn-emerald { background: var(--emerald-soft); border-color: rgba(16, 185, 129, 0.4); color: var(--emerald-text); }
+    .btn-danger { background: var(--danger-soft); border-color: rgba(239, 68, 68, 0.4); color: var(--danger-text); }
+    .btn-fetch {
+      padding: 6px 9px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-elevated);
+      color: var(--text-primary);
       font-size: 11px;
       font-weight: 600;
-      border-radius: var(--radius-sm);
-      border: 1px solid var(--border-subtle);
-      background: var(--bg-surface);
-      color: var(--text-secondary);
       cursor: pointer;
-      text-align: center;
-      transition: background 0.14s, border-color 0.14s, color 0.14s;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .pill:hover { background: var(--bg-elevated); color: var(--text-primary); }
-    .pill.active {
-      border-color: var(--accent);
-      background: var(--accent-soft);
-      color: var(--text-primary);
-    }
-    .pill.green.active {
-      border-color: rgba(34, 197, 94, 0.55);
-      background: var(--success-soft);
-      color: var(--success-text);
-    }
-    .badge-val { font-size: 10.5px; color: var(--success-text); font-weight: 600; }
-
-    /* 通道卡片 */
-    .channel-cards { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
-    .ch-card {
-      padding: 8px 10px;
-      border-radius: var(--radius-md);
-      border: 1px solid var(--border-subtle);
-      background: var(--bg-surface);
-      cursor: pointer;
-      text-align: left;
-      font: inherit;
-      transition: background 0.14s, border-color 0.14s;
-    }
-    .ch-card:hover { background: var(--bg-elevated); }
-    .ch-card.active {
-      border-color: rgba(34, 197, 94, 0.5);
-      background: #141d19;
-    }
-    .ch-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 2px; }
-    .ch-title { font-size: 12px; font-weight: 650; color: var(--text-primary); }
-    .ch-state {
-      font-size: 10px;
-      font-weight: 600;
-      padding: 1px 6px;
-      border-radius: 999px;
-      color: var(--text-muted);
-      background: var(--bg-elevated);
       white-space: nowrap;
       flex-shrink: 0;
     }
-    .ch-card.active .ch-state {
-      color: var(--success-text);
-      background: var(--success-soft);
+    .btn-fetch:hover:not(:disabled) { border-color: var(--accent); }
+    .link-btn {
+      border: none;
+      background: transparent;
+      color: var(--accent-text);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
     }
-    .ch-desc { display: block; font-size: 10.5px; color: var(--text-secondary); line-height: 1.42; }
+    .link-btn:hover { text-decoration: underline; }
 
-    /* 面板区块 */
-    .sub-box {
-      margin-top: 9px;
-      padding: 10px;
-      border-radius: var(--radius-md);
-      background: var(--bg-surface);
-      border: 1px solid var(--border-subtle);
-    }
-
-    /* 书签栏与文件夹管理 */
-    .bm-head {
+    .toggle-list { display: flex; flex-direction: column; gap: 6px; }
+    .toggle-row {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 6px;
-      min-width: 0;
-      margin-bottom: 8px;
-    }
-    .bm-head-title {
+      gap: 8px;
       font-size: 11.5px;
-      font-weight: 650;
       color: var(--text-primary);
-      white-space: nowrap;
-      flex-shrink: 0;
+      cursor: pointer;
     }
-    .bm-preview {
-      min-width: 0;
-      font-size: 10.5px;
-      color: var(--success-text);
-      background: var(--success-soft);
-      border: 1px solid rgba(34, 197, 94, 0.25);
-      padding: 1px 7px;
-      border-radius: 999px;
-      max-width: 56%;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .bm-divider {
-      height: 1px;
-      background: var(--border-subtle);
-      margin: 10px 0;
-    }
-    .bm-folder-create {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 112px) auto;
-      gap: 5px;
-      align-items: center;
-    }
-    .bm-folder-create input,
-    .bm-folder-create select {
-      padding: 5.5px 7px;
-      font-size: 11.5px;
-    }
-    .bm-folder-create .btn-fetch {
-      padding: 5.5px 8px;
-      font-size: 11px;
-    }
-    .bm-tree {
-      margin-top: 7px;
-      max-height: 210px;
-      overflow-y: auto;
+    .toggle-row.dimmed { opacity: 0.55; }
+    .sub-box {
+      margin-top: 8px;
+      padding: 9px;
+      border-radius: 9px;
+      background: var(--bg-elevated);
       border: 1px solid var(--border-subtle);
-      border-radius: var(--radius-sm);
-      background: var(--bg-input);
     }
-    .bm-empty {
-      padding: 12px 10px;
-      text-align: center;
-      font-size: 11px;
-      color: var(--text-muted);
+
+    .channel-cards { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+    .ch-card {
+      width: 100%;
+      text-align: left;
+      padding: 8px 9px;
+      border-radius: 9px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .ch-card.active {
+      border-color: rgba(91, 124, 250, 0.5);
+      background: var(--accent-soft);
+    }
+    .ch-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .ch-title { font-size: 11.5px; font-weight: 650; }
+    .ch-state { font-size: 10px; font-weight: 650; color: var(--text-muted); }
+    .ch-card.active .ch-state { color: var(--accent-text); }
+    .ch-desc { font-size: 10.5px; color: var(--text-secondary); line-height: 1.38; }
+
+    .bm-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 7px; }
+    .bm-head-title { font-size: 11.5px; font-weight: 650; }
+    .bm-preview { font-size: 10.5px; color: var(--emerald-text); font-weight: 600; }
+    .bm-divider { height: 1px; background: var(--border-subtle); margin: 8px 0; }
+    .bm-folder-create { display: grid; grid-template-columns: 1fr 0.85fr auto; gap: 4px; margin-bottom: 7px; }
+    .bm-tree {
+      max-height: 160px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
     }
     .bm-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 6px;
-      padding: 6px 8px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-      min-height: 31px;
+      padding: 4px 6px;
+      border-radius: 6px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      font-size: 11px;
     }
-    .bm-row:last-child { border-bottom: none; }
-    .bm-row.is-bound { background: rgba(34, 197, 94, 0.08); }
-    .bm-row-main {
-      display: flex;
-      align-items: center;
-      gap: 5px;
-      min-width: 0;
-      flex: 1;
-    }
-    .bm-name {
-      font-size: 11.5px;
-      color: var(--text-primary);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .bm-row.is-folder .bm-name { font-weight: 600; }
-    .bm-meta {
-      font-size: 10px;
-      color: var(--text-muted);
-      white-space: nowrap;
-      flex-shrink: 0;
-    }
-    .bm-tag {
-      font-size: 9.5px;
-      font-weight: 600;
-      padding: 1px 5px;
-      border-radius: 999px;
-      background: var(--success-soft);
-      color: var(--success-text);
-      white-space: nowrap;
-      flex-shrink: 0;
-    }
-    .bm-tag.readonly {
-      background: var(--bg-elevated);
-      color: var(--text-muted);
-    }
-    .bm-actions {
-      display: flex;
-      align-items: center;
-      gap: 4px;
-      flex-shrink: 0;
-    }
-    .bm-act-btn {
+    .bm-row.is-bound { border-color: rgba(16, 185, 129, 0.45); background: var(--emerald-soft); }
+    .bm-left { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; }
+    .bm-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .bm-actions { display: flex; align-items: center; gap: 3px; flex-shrink: 0; }
+    .bm-act {
       padding: 2px 6px;
-      border-radius: 4px;
+      border-radius: 5px;
       border: 1px solid var(--border-strong);
       background: var(--bg-elevated);
       color: var(--text-secondary);
-      font-size: 10.5px;
+      font-size: 10px;
       cursor: pointer;
-      white-space: nowrap;
     }
-    .bm-act-btn:hover { color: var(--text-primary); border-color: #4b5568; }
-    .bm-act-btn.primary {
-      border-color: rgba(79, 110, 247, 0.45);
-      background: var(--accent-soft);
-      color: var(--accent-text);
-    }
-    .bm-rename-form {
-      display: flex;
-      align-items: center;
-      gap: 5px;
-      width: 100%;
-    }
-    .bm-rename-form input {
-      flex: 1;
-      padding: 4px 7px;
-      font-size: 11.5px;
-    }
+    .bm-act.is-active { background: var(--emerald); border-color: var(--emerald); color: #ffffff; }
+    .bm-empty { font-size: 11px; color: var(--text-muted); padding: 8px; text-align: center; }
 
-    /* 开关列表与滑块 */
-    .toggle-list { display: flex; flex-direction: column; gap: 7px; }
-    .toggle-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-size: 12px;
-      color: var(--text-primary);
-      cursor: pointer;
-      gap: 8px;
-      min-width: 0;
-    }
-    .toggle-row > span:first-child {
-      min-width: 0;
-      flex: 1;
-      overflow-wrap: anywhere;
-    }
-    .toggle-row.dimmed { opacity: 0.48; }
-    .toggle-row input[type="checkbox"]:not([role="switch"]) {
-      width: 14px;
-      height: 14px;
-      accent-color: var(--accent);
-      cursor: pointer;
-      flex-shrink: 0;
-    }
-    .auto-rules-notice {
-      padding: 6px 8px;
-      margin-bottom: 6px;
-      border-radius: var(--radius-sm);
-      background: var(--bg-surface);
-      border: 1px solid var(--border-subtle);
-      font-size: 10.5px;
-      color: var(--text-secondary);
-      line-height: 1.4;
-    }
-    .slider-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      margin: 7px 0;
-      font-size: 11.5px;
-      color: var(--text-secondary);
-    }
-    .slider-row input[type="range"] { flex: 1; min-width: 0; accent-color: var(--accent); cursor: pointer; }
-    .slider-val { min-width: 36px; text-align: right; font-family: ui-monospace, Consolas, Menlo, monospace; font-size: 11px; color: var(--accent-text); }
+    .slider-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 7px; font-size: 11.5px; }
+    .slider-row input[type="range"] { flex: 1; }
+    .slider-val { min-width: 34px; text-align: right; font-size: 11px; color: var(--text-secondary); }
 
-    /* 历史记录 */
-    .history-record { padding: 8px 2px; border-bottom: 1px solid var(--border-subtle); }
-    .history-record:last-child { border-bottom: none; }
-    .history-record summary { cursor: pointer; overflow-wrap: anywhere; font-size: 12px; color: var(--text-primary); }
-    .history-record p { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 6px; font-size: 11.5px; color: var(--text-secondary); }
-    #historyList { margin-top: 8px; }
-
-    /* 快捷键网格 */
     .native-tip {
-      font-size: 11px;
-      color: var(--text-secondary);
-      background: var(--bg-surface);
-      border: 1px solid var(--border-subtle);
-      border-radius: var(--radius-sm);
       padding: 7px 9px;
-      margin-bottom: 8px;
+      border-radius: 8px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      font-size: 10.5px;
+      color: var(--text-secondary);
       line-height: 1.45;
-      overflow-wrap: anywhere;
+      margin-bottom: 8px;
     }
-    .native-tip strong { color: var(--text-primary); }
-    .shortcut-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+    .shortcut-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
     .shortcut-item {
       display: flex;
       justify-content: space-between;
       align-items: center;
       gap: 6px;
-      min-width: 0;
-      padding: 5px 8px;
-      border-radius: var(--radius-sm);
-      background: var(--bg-surface);
+      padding: 5px 7px;
+      border-radius: 7px;
+      background: var(--bg-elevated);
       border: 1px solid var(--border-subtle);
-      font-size: 11.5px;
-      color: var(--text-secondary);
-    }
-    .shortcut-item > span {
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      font-size: 11px;
     }
     .key-rec-btn {
       padding: 2px 7px;
-      border-radius: 4px;
-      background: var(--bg-elevated);
-      border: 1px solid var(--border-strong);
-      color: var(--text-primary);
-      font-family: ui-monospace, Consolas, Menlo, monospace;
-      font-size: 11px;
-      cursor: pointer;
-      min-width: 56px;
-      text-align: center;
-    }
-    .key-rec-btn.recording {
-      background: rgba(245, 158, 11, 0.16);
-      border-color: var(--warning);
-      color: var(--warning-text);
-    }
-    .key-tester {
-      margin-top: 7px;
-      padding: 6px 8px;
-      border-radius: var(--radius-sm);
-      border: 1px dashed var(--border-strong);
-      background: var(--bg-input);
-      font-size: 11px;
-      color: var(--text-muted);
-      cursor: text;
-      outline: none;
-    }
-    .key-tester:focus { border-color: var(--accent); color: var(--text-primary); }
-
-    /* 底部全局状态栏 */
-    .global-status {
-      padding: 7px 22px 7px 14px;
-      background: var(--bg-surface);
-      border-top: 1px solid var(--border-subtle);
-      font-size: 11.5px;
-      min-height: 31px;
-      max-height: 76px;
-      overflow-y: auto;
-      overflow-wrap: anywhere;
-      word-break: break-word;
-    }
-    .status-ok { color: var(--success-text); }
-    .status-err { color: var(--danger-text); }
-    .status-info { color: var(--text-secondary); }
-    .status-warn { color: var(--warning-text); }
-
-    /* 知微桌面端 18766 协同状态栏 */
-    .desktop-bridge-bar {
-      padding: 6px 14px;
-      background: #141821;
-      border-bottom: 1px solid var(--border-subtle);
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-    .desktop-bridge-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-    .desktop-bridge-status {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      min-width: 0;
-      font-size: 11px;
-      color: var(--text-secondary);
-    }
-    .desktop-bridge-text {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .desktop-bridge-actions {
-      display: flex;
-      align-items: center;
-      gap: 5px;
-      flex-shrink: 0;
-    }
-    .bridge-mini-btn {
-      padding: 2px 7px;
       border-radius: 5px;
       border: 1px solid var(--border-strong);
-      background: var(--bg-elevated);
-      color: var(--text-secondary);
+      background: var(--bg-surface);
+      color: var(--text-primary);
       font-size: 10.5px;
       font-weight: 600;
       cursor: pointer;
+      white-space: nowrap;
     }
-    .bridge-mini-btn:hover {
-      background: #272d3a;
-      color: var(--text-primary);
+    .key-rec-btn.recording { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+    .key-tester {
+      margin-top: 7px;
+      padding: 7px 9px;
+      border-radius: 7px;
+      border: 1px dashed var(--border-strong);
+      text-align: center;
+      font-size: 11px;
+      color: var(--text-muted);
+      cursor: pointer;
     }
-    .desktop-bridge-pair {
+    .key-tester:focus { outline: none; border-color: var(--accent); color: var(--text-primary); }
+
+    #historyList {
+      margin-top: 8px;
       display: flex;
-      gap: 6px;
+      flex-direction: column;
+      gap: 5px;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+    .history-record {
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      background: var(--bg-elevated);
+      padding: 6px 8px;
+      font-size: 11px;
+    }
+    .history-record summary { cursor: pointer; font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
+    .history-record p { margin-top: 4px; color: var(--text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+    /* 底部体检与状态栏 */
+    .popup-footer {
+      flex: 0 0 auto;
+      z-index: 20;
+      background: var(--bg-glass);
+      backdrop-filter: blur(20px) saturate(165%);
+      -webkit-backdrop-filter: blur(20px) saturate(165%);
+      border-top: 1px solid var(--border-subtle);
+    }
+    .health-strip {
+      display: flex;
       align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 5px 10px;
+      border-bottom: 1px solid var(--border-subtle);
     }
-    .desktop-bridge-pair input {
+    .health-dots {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
       flex: 1;
-      padding: 4px 8px;
-      font-size: 11px;
-      border-radius: 5px;
-      border: 1px solid var(--border-strong);
-      background: var(--bg-input);
-      color: var(--text-primary);
+      overflow: hidden;
     }
-    .desktop-managed-hint {
-      margin-top: 5px;
-      padding: 5px 8px;
-      border-radius: var(--radius-sm);
-      border: 1px solid rgba(34, 197, 94, 0.3);
-      background: rgba(34, 197, 94, 0.08);
-      color: var(--success-text);
-      font-size: 11px;
-      line-height: 1.4;
+    .h-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 10px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
+    .check-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 3px 8px;
+      border-radius: 7px;
+      border: 1px solid rgba(16, 185, 129, 0.36);
+      background: var(--emerald-soft);
+      color: var(--emerald-text);
+      font-size: 10.5px;
+      font-weight: 650;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .check-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .global-status {
+      padding: 5px 12px 6px;
+      font-size: 11px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .global-status.status-ok { color: var(--emerald-text); }
+    .global-status.status-warn { color: var(--amber-text); }
+    .global-status.status-err { color: var(--danger-text); }
+
+    /* 拖拽调整尺寸手柄 */
+    .resize-handle { position: absolute; z-index: 40; touch-action: none; }
+    .resize-w { top: 0; left: 0; bottom: 14px; width: 5px; cursor: ew-resize; }
+    .resize-e { top: 0; right: 0; bottom: 14px; width: 4px; cursor: ew-resize; }
+    .resize-s { left: 14px; right: 16px; bottom: 0; height: 5px; cursor: ns-resize; }
+    .resize-sw { left: 0; bottom: 0; width: 14px; height: 14px; cursor: nesw-resize; }
+    .resize-se { right: 0; bottom: 0; width: 16px; height: 16px; cursor: nwse-resize; }
   </style>
 </head>
 <body>
   <div class="popup-shell" id="popupShell">
+    <!-- 44px 液态玻璃顶栏 -->
     <header class="popup-header">
-      <div class="header">
       <div class="brand">
         <img class="brand-icon" src="icons/icon48.png" alt="" width="18" height="18" />
         <h1>知微 · Lucid</h1>
-        <span class="ver">v2.5</span>
       </div>
-      <div class="header-actions">
-        <a class="bank-link" href="question-bank/index.html" target="_blank" rel="noopener">
-          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-          题库
-        </a>
-        <button class="check-btn" id="healthCheckBtn" type="button">
-          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-          考前一键体检
+      <div class="header-controls">
+        <button class="conn-capsule" id="desktopBridgeCapsule" type="button" title="点击展开配对码或刷新桌面连接">
+          <span class="h-dot" id="desktopBridgeDot"></span>
+          <span id="desktopBridgeCapsuleText">检测桌面</span>
         </button>
-      </div>
-    </div>
-
-    <div class="auto-master-bar" id="autoRecognizeBar">
-      <label class="auto-master-info" for="autoRecognizeToggle" style="cursor:pointer;">
-        <div class="auto-master-title-row">
-          <span class="h-dot" id="autoRecognizeDot"></span>
-          <span class="auto-master-title">自动识别</span>
-          <span class="auto-master-pill" id="autoRecognizeStateBadge">已关闭</span>
-        </div>
-        <div class="auto-master-desc" id="autoRecognizeDesc">切页、切标签或浏览其他网站不会自动触发，仍可手动识题</div>
-      </label>
-      <label class="switch" aria-label="自动识别总开关">
-        <input type="checkbox" role="switch" id="autoRecognizeToggle" />
-        <span class="switch-track"></span>
-      </label>
-    </div>
-
-      <div class="desktop-bridge-bar" id="desktopBridgeBar">
-        <div class="desktop-bridge-row">
-          <div class="desktop-bridge-status">
-            <span class="h-dot" id="desktopBridgeDot"></span>
-            <span class="desktop-bridge-text" id="desktopBridgeText">正在检测知微桌面端 (18766)...</span>
-          </div>
-          <div class="desktop-bridge-actions">
-            <button class="bridge-mini-btn" id="desktopPairToggleBtn" type="button">配对码</button>
-            <button class="bridge-mini-btn" id="desktopReconnectBtn" type="button">重连</button>
-          </div>
-        </div>
-        <div class="desktop-bridge-pair" id="desktopPairBox" hidden>
-          <input id="desktopPairInput" type="text" placeholder="粘贴桌面端「多端协同」一次性配对码..." />
-          <button class="bridge-mini-btn" id="desktopPairSubmitBtn" type="button">配对</button>
-        </div>
-      </div>
-
-      <div class="health-bar">
-        <div class="h-item" id="hApi" title="API接口与识图响应速度"><span class="h-dot" id="hApiDot"></span><span id="hApiTxt">API 待检</span></div>
-        <div class="h-item" id="hPage" title="当前网页脚本注入与题型识别状态"><span class="h-dot" id="hPageDot"></span><span id="hPageTxt">网页 待检</span></div>
-        <div class="h-item" id="hChan" title="防录屏输出通道状态"><span class="h-dot" id="hChanDot"></span><span id="hChanTxt">通道 待检</span></div>
-        <div class="h-item" id="hBak" title="备用容灾模型配置状态"><span class="h-dot" id="hBakDot"></span><span id="hBakTxt">备线 未开</span></div>
+        <button class="icon-circle-btn" id="themeToggleBtn" type="button" title="切换主题（跟随系统 / 浅色 / 深色）" aria-label="切换主题">◐</button>
+        <label class="auto-pill" id="autoRecognizeBar" title="自动识别总开关（切题自动触发）">
+          <span>自动</span>
+          <span class="switch sm">
+            <input type="checkbox" role="switch" id="autoRecognizeToggle" aria-label="自动识别总开关" />
+            <span class="switch-track"></span>
+          </span>
+        </label>
       </div>
     </header>
 
     <main class="popup-body" id="popupBody">
-      <div class="tabs">
-        <button class="tab-btn active" data-tab="model" type="button">模型与容灾</button>
-        <button class="tab-btn" data-tab="exam" type="button">考场与防录屏</button>
-        <button class="tab-btn" data-tab="ext" type="button">考纲与快捷键</button>
-        <button class="tab-btn" data-tab="history" type="button">识题历史</button>
-      </div>
-
-      <div id="latestResultBox" class="latest-banner" hidden>
-    <div class="latest-banner-label">最新结果</div>
-    <p id="latestResult" class="latest-result is-idle" aria-live="polite">等待识题</p>
-  </div>
-
-  <!-- ==================== TAB 1: 模型与容灾 ==================== -->
-  <div class="tab-pane active" id="tab_model">
-    <div class="section">
-      <div class="sec-head">
-        <span>主力模型（中转站直连）</span>
-        <span id="modelCountTag" class="badge-val"></span>
-      </div>
-
-      <div class="presets">
-        <button class="preset-btn" data-preset="relay" type="button">中转站</button>
-        <button class="preset-btn" data-preset="deepseek" type="button">DeepSeek</button>
-        <button class="preset-btn" data-preset="zhipu" type="button">智谱</button>
-        <button class="preset-btn" data-preset="qwen" type="button">阿里云百炼</button>
-        <button class="preset-btn" data-preset="gemini" type="button">Gemini</button>
-        <button class="preset-btn" data-preset="openai" type="button">OpenAI</button>
-      </div>
-
-      <div class="field">
-        <label for="endpointInput"><span>API 链接</span></label>
-        <input id="endpointInput" type="text" placeholder="https://api.kakouai.com" />
-        <div class="sub-hint" id="resolvedHint">请求地址 等待输入链接</div>
-      </div>
-
-      <div class="field">
-        <label for="apiKeyInput"><span>API Key 密钥</span></label>
-        <div class="input-wrap">
-          <input id="apiKeyInput" type="password" placeholder="sk-..." style="padding-right:32px;" />
-          <button class="eye-btn" id="toggleKeyBtn" type="button" aria-label="显示或隐藏密钥">
-            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-          </button>
+      <!-- 1. 识题策略三段分段器（最高优先级） -->
+      <section class="strategy-card" aria-label="识题策略模式">
+        <div class="strategy-top">
+          <span class="section-kicker">识题策略</span>
+          <span class="strategy-hint" id="solveModeHint">题库优先，未命中自动回退大模型</span>
         </div>
-        <div class="desktop-managed-hint" id="desktopKeyManagedHint" hidden>
-          已启用桌面代理模式：API Key 由知微桌面端系统钥匙串安全托管，零明文落浏览器。
+        <div class="strategy-seg" id="solveModeGroup" role="radiogroup" aria-label="识题策略">
+          <button class="strategy-btn" type="button" data-solve-mode="bank_only" aria-pressed="false">仅题库</button>
+          <button class="strategy-btn active" type="button" data-solve-mode="hybrid" aria-pressed="true">混合·题库优先</button>
+          <button class="strategy-btn" type="button" data-solve-mode="model_only" aria-pressed="false">纯大模型</button>
         </div>
-      </div>
+      </section>
 
-      <div class="field">
-        <label for="modelInput"><span>主力视觉模型</span></label>
-        <div class="input-wrap" style="margin-bottom:5px;">
-          <input id="modelInput" type="text" placeholder="点击右侧「获取模型」或手动输入" />
-          <button class="btn-fetch" id="fetchModelsBtn" type="button">获取模型</button>
-        </div>
-        <div class="sub-hint" id="primaryModelHint"></div>
-        <div id="modelPickerBox" style="display:none;">
-          <div class="model-bar">
-            <input id="modelSearchInput" type="text" placeholder="搜索模型（gpt / 4o / gemini / claude / vl）..." />
-            <label class="mini-check"><input type="checkbox" id="visionOnlyCheck" /><span>仅视觉</span></label>
-          </div>
-          <select id="modelSelect" size="1"></select>
-          <div class="sub-hint" id="modelRawHint"></div>
-        </div>
-      </div>
-
-      <div class="field">
-        <label>
-          <span>推理档位（Reasoning Effort）</span>
-          <span class="badge-val" id="effortBadge">默认</span>
-        </label>
-        <div class="tier-grid" id="effortGroup">
-          <button class="pill active" type="button" data-effort="">默认</button>
-          <button class="pill" type="button" data-effort="none">关</button>
-          <button class="pill" type="button" data-effort="minimal">极低</button>
-          <button class="pill" type="button" data-effort="low">低</button>
-          <button class="pill" type="button" data-effort="medium">中</button>
-          <button class="pill" type="button" data-effort="high">高</button>
-          <button class="pill" type="button" data-effort="xhigh">极高</button>
-        </div>
-        <div class="sub-hint" id="effortDesc">默认：由中转站或模型决定推理深度（考场推荐「低」或「极低」）。</div>
-      </div>
-
-      <div class="field">
-        <label>
-          <span>识图清晰度（Image Detail）</span>
-          <span class="badge-val" id="detailBadge">自动</span>
-        </label>
-        <div class="seg-3" id="detailGroup">
-          <button class="pill active" type="button" data-detail="auto">自动 (auto)</button>
-          <button class="pill" type="button" data-detail="low">极速 (low)</button>
-          <button class="pill" type="button" data-detail="high">高清代码 (high)</button>
-        </div>
-      </div>
-
-      <div class="btn-row">
-        <button class="btn btn-primary" id="saveBtn" type="button">保存配置</button>
-        <button class="btn btn-emerald" id="testBtn" type="button">测试主线（含识图）</button>
-      </div>
-    </div>
-
-    <!-- 备用容灾模型 -->
-    <div class="section">
-      <label class="toggle-row" style="font-weight:600;">
-        <span>启用备用容灾模型（主线异常自动切备线）</span>
-        <span class="switch">
-          <input type="checkbox" role="switch" id="backupEnabledToggle" />
-          <span class="switch-track"></span>
-        </span>
-      </label>
-
-      <div id="backupBox" class="sub-box" style="display:none;">
-        <div class="presets">
-          <button class="preset-btn" data-target="backup" data-preset="relay" type="button">中转站</button>
-          <button class="preset-btn" data-target="backup" data-preset="deepseek" type="button">DeepSeek</button>
-          <button class="preset-btn" data-target="backup" data-preset="zhipu" type="button">智谱</button>
-          <button class="preset-btn" data-target="backup" data-preset="qwen" type="button">阿里云百炼</button>
-          <button class="preset-btn" data-target="backup" data-preset="gemini" type="button">Gemini</button>
-          <button class="preset-btn" data-target="backup" data-preset="openai" type="button">OpenAI</button>
-        </div>
-        <div class="field">
-          <label for="backupEndpointInput"><span>备用接口地址（留空复用主线地址）</span></label>
-          <input id="backupEndpointInput" type="text" placeholder="留空复用主线地址" />
-          <div class="sub-hint" id="backupResolvedHint">请求地址 复用主线地址</div>
-        </div>
-        <div class="field">
-          <label for="backupKeyInput"><span>备用 API Key（同源可留空，跨域必填）</span></label>
-          <div class="input-wrap">
-            <input id="backupKeyInput" type="password" placeholder="同源时可留空" style="padding-right:32px;" />
-            <button class="eye-btn" id="toggleBackupKeyBtn" type="button" aria-label="显示或隐藏备用密钥">
-              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-            </button>
-          </div>
-        </div>
-        <div class="field">
-          <label for="backupModelInput">
-            <span>备用视觉模型</span>
-            <span id="backupModelCountTag" class="badge-val"></span>
-          </label>
-          <div class="input-wrap" style="margin-bottom:5px;">
-            <input id="backupModelInput" type="text" placeholder="点击右侧「获取模型」或手动输入" />
-            <button class="btn-fetch" id="fetchBackupModelsBtn" type="button">获取模型</button>
-          </div>
-          <div class="sub-hint" id="backupModelHint"></div>
-          <div id="backupModelPickerBox" style="display:none;">
-            <div class="model-bar">
-              <input id="backupModelSearchInput" type="text" placeholder="搜索模型（gpt / 4o / gemini / claude / vl）..." />
-              <label class="mini-check"><input type="checkbox" id="backupVisionOnlyCheck" /><span>仅视觉</span></label>
+      <!-- 2. 全量同步摘要条 + 一键全量同步 -->
+      <section class="sync-card" aria-label="桌面同步摘要">
+        <div class="sync-row">
+          <div class="sync-info">
+            <div class="sync-primary" id="syncSummaryPrimary">正在检测知微桌面端 (18766)...</div>
+            <div class="sync-meta">
+              <span id="syncSummaryMode">模式：安全代理（零Key）</span>
+              <span class="sync-feedback" id="syncFeedbackText" hidden></span>
             </div>
-            <select id="backupModelSelect" size="1" aria-label="备用模型列表"></select>
-            <div class="sub-hint" id="backupModelRawHint"></div>
+          </div>
+          <div class="sync-actions">
+            <button class="sync-btn" id="fullSyncBtn" type="button" title="一键同步桌面模型、Key(按授权)、APK状态、题库与解析">↻ 全量同步</button>
+            <button class="mini-btn" id="desktopPairToggleBtn" type="button" hidden>配对码</button>
           </div>
         </div>
-        <div class="field">
-          <label for="backupEffortSelect"><span>备用模型推理档位</span></label>
-          <select id="backupEffortSelect">
-            <option value="">默认</option>
-            <option value="none">关闭 (none)</option>
-            <option value="minimal">极低 (minimal)</option>
-            <option value="low" selected>低 (low · 推荐)</option>
-            <option value="medium">中 (medium)</option>
-            <option value="high">高 (high)</option>
-            <option value="xhigh">极高 (xhigh)</option>
-          </select>
-          <div class="sub-hint" id="backupThinkingHint"></div>
+        <div class="pair-box" id="desktopPairBox" hidden>
+          <input id="desktopPairInput" type="text" placeholder="粘贴桌面端「多端协同」一次性配对码..." />
+          <button class="mini-btn" id="desktopPairSubmitBtn" type="button">配对</button>
         </div>
-        <div class="btn-row">
-          <button class="btn btn-secondary" id="testBackupBtn" type="button">测试备用线路</button>
-        </div>
-      </div>
-    </div>
-  </div>
+      </section>
 
-  <!-- ==================== TAB 2: 考场与防录屏 ==================== -->
-  <div class="tab-pane" id="tab_exam">
-    <div class="section">
-      <div class="sec-head">
-        <span>结果显示与推送</span>
-        <button class="link-btn" id="clearCacheBtn" type="button">清空本页缓存</button>
-      </div>
-
-      <div class="toggle-list">
-        <label class="toggle-row">
-          <span>插件内显示结果</span>
-          <span class="switch">
-            <input type="checkbox" role="switch" id="displayInExtensionToggle" />
-            <span class="switch-track"></span>
-          </span>
-        </label>
-        <label class="toggle-row">
-          <span>手机 App 推送</span>
-          <span class="switch">
-            <input type="checkbox" role="switch" id="pushToPhoneToggle" />
-            <span class="switch-track"></span>
-          </span>
-        </label>
-        <label class="toggle-row" id="pushToMacRow" hidden>
-          <span>Mac 原生窗</span>
-          <span class="switch">
-            <input type="checkbox" role="switch" id="pushToMacToggle" />
-            <span class="switch-track"></span>
-          </span>
-        </label>
-      </div>
-
-      <div class="channel-cards" id="channelGroup" hidden>
-        <div class="sub-hint" style="margin-top:0;">显示通道支持多选，可同时开启「通道 C」与「通道 D」。</div>
-        <button class="ch-card active" type="button" data-channel="badge" id="chBadgeCard" aria-pressed="true">
-          <span class="ch-top"><span class="ch-title">通道 B · 浏览器图标角标</span><span class="ch-state">已开启</span></span>
-          <span class="ch-desc">工具栏显示简写，点开扩展查看完整答案。共享整个屏幕时，浏览器工具栏可能入镜。</span>
-        </button>
-        <button class="ch-card" type="button" data-channel="page" id="chPageCard" aria-pressed="false">
-          <span class="ch-top"><span class="ch-title">通道 C · 页内浮窗</span><span class="ch-state">未开启</span></span>
-          <span class="ch-desc">在网页上显示浮窗，可拖动并切换纯答案或题目与解析。</span>
-        </button>
-        <button class="ch-card" type="button" data-channel="bookmark" id="chBookmarkCard" aria-pressed="false">
-          <span class="ch-top"><span class="ch-title" id="bookmarkChannelTitle">通道 D · 书签栏</span><span class="ch-state">未开启</span></span>
-          <span class="ch-desc">保留自定义名称并在后面追加答案（如「Web课程A」），支持书签与文件夹管理。</span>
-        </button>
-      </div>
-
-      <div id="bookmarkOutputBox" class="sub-box" hidden>
-        <div class="bm-head">
-          <span class="bm-head-title" id="bookmarkBarTitleLabel">书签栏答案展示</span>
-          <span class="bm-preview" id="bookmarkFormatPreview">展示效果：学习笔记A</span>
-        </div>
-
-        <div class="field">
-          <label for="answerBookmarkSelect"><span>选择答案展示位（支持书签栏、文件夹内书签与文件夹）</span></label>
-          <select id="answerBookmarkSelect" disabled></select>
-        </div>
-
-        <div class="field">
-          <label for="bookmarkStandbyInput"><span>当前展示位自定义名称（出答案时直接追加答案）</span></label>
-          <div class="input-wrap">
-            <input id="bookmarkStandbyInput" type="text" placeholder="学习笔记" maxlength="40" />
-            <button class="btn-fetch" id="saveBookmarkTitleBtn" type="button">保存名称</button>
+      <!-- 3. 最新结果高对比大卡（答案 + 来源徽章 + 换序核对条 + 未命中诊断与兜底模型按钮 + 折叠解析） -->
+      <section class="result-card" id="latestResultBox" aria-label="最新识题结果">
+        <div class="result-head">
+          <div class="result-badges">
+            <span class="badge badge-qtype" id="latestQtypeBadge">就绪</span>
+            <span class="badge badge-idle" id="latestSourceBadge">等待识题</span>
+          </div>
+          <div class="result-head-right">
+            <span id="latestTimeMeta"></span>
+            <button class="mini-btn" id="copyLatestBtn" type="button" hidden>复制</button>
           </div>
         </div>
 
-        <div class="btn-row">
-          <button class="btn btn-secondary" id="refreshBookmarksBtn" type="button">刷新列表</button>
-          <button class="btn btn-secondary" id="removeManagedBookmarkBtn" type="button" hidden>移除默认书签</button>
-        </div>
-        <div class="sub-hint" id="bookmarkOutputHint" role="status">出答案后在自定义名称后直接追加答案（如「学习笔记A」），清屏、切题或关闭通道 D 时自动恢复原名。</div>
+        <div id="latestResult" class="result-answer is-idle" aria-live="polite">按快捷键或点下方「立即识题」开始</div>
 
-        <div class="bm-divider"></div>
+        <div id="latestMapBar" class="map-verify-bar" hidden></div>
+        <div id="latestMissBar" class="miss-diag-bar" hidden></div>
+        <button class="fallback-model-btn" id="fallbackModelBtn" type="button" hidden>改用大模型解答此题</button>
 
-        <div class="sec-head" style="margin-bottom:6px;">
-          <span>文件夹与书签管理</span>
-          <span class="badge-val" id="bookmarkTreeCount"></span>
-        </div>
-
-        <div class="bm-folder-create">
-          <input id="newFolderNameInput" type="text" placeholder="输入新文件夹名称" maxlength="40" />
-          <select id="newFolderParentSelect" aria-label="新建文件夹位置"></select>
-          <button class="btn-fetch" id="createFolderBtn" type="button">添加文件夹</button>
-        </div>
-
-        <div id="bookmarkTreeList" class="bm-tree">
-          <div class="bm-empty">正在读取书签栏结构…</div>
-        </div>
-      </div>
-
-      <div id="webhookConfigBox" class="sub-box" hidden>
-        <div class="field">
-          <label for="webhookUrlInput"><span>手机接收端推送地址</span></label>
-          <div class="input-wrap">
-            <input id="webhookUrlInput" type="text" placeholder="http://127.0.0.1:18765/answer" />
-            <button class="btn-fetch" id="testWebhookBtn" type="button">测试推送</button>
+        <details class="result-fold" id="latestDetailsFold" hidden>
+          <summary>考点解析与题干（支持桌面端双向同步）</summary>
+          <div class="result-fold-body">
+            <div class="result-fold-block" id="latestReasonWrap" hidden>
+              <div class="result-fold-title">考点解析</div>
+              <div id="latestReasonText"></div>
+            </div>
+            <div class="result-fold-block" id="latestQuestionWrap" hidden>
+              <div class="result-fold-title">题干与选项</div>
+              <div id="latestQuestionText"></div>
+            </div>
           </div>
-          <div class="sub-hint">可搭配电脑端接收脚本在手机或桌面浏览器实时查看。</div>
+        </details>
+      </section>
+
+      <!-- 4. 快捷主操作栏 -->
+      <div class="quick-bar">
+        <button class="q-btn primary" id="quickSolveBtn" type="button">立即识题 <span class="kbd-mini">⌥⇧1</span></button>
+        <button class="q-btn" id="quickCropBtn" type="button">框选识题 <span class="kbd-mini">⌥⇧2</span></button>
+        <a class="q-btn" href="question-bank/index.html" target="_blank" rel="noopener">题库</a>
+        <button class="q-btn" id="jumpHistoryBtn" type="button">历史</button>
+      </div>
+
+      <!-- 5. 低频设置手风琴 1：显示通道与防录屏 -->
+      <details class="acc-card" id="accChannels">
+        <summary>
+          <span class="acc-title-wrap"><span class="acc-title-text">显示通道与防录屏（B角标 / C浮窗 / D书签 / 手机）</span></span>
+          <span class="acc-badge" id="accChannelsBadge">通道</span>
+        </summary>
+        <div class="acc-body">
+          <div class="sub-section">
+            <div class="sec-head">
+              <span>结果显示与推送</span>
+              <button class="link-btn" id="clearCacheBtn" type="button">清空本页缓存</button>
+            </div>
+            <div class="toggle-list">
+              <label class="toggle-row">
+                <span>插件内显示结果</span>
+                <span class="switch"><input type="checkbox" role="switch" id="displayInExtensionToggle" /><span class="switch-track"></span></span>
+              </label>
+              <label class="toggle-row">
+                <span>手机 App 推送（自动对齐桌面 18765）</span>
+                <span class="switch"><input type="checkbox" role="switch" id="pushToPhoneToggle" /><span class="switch-track"></span></span>
+              </label>
+              <label class="toggle-row" id="pushToMacRow" hidden>
+                <span>Mac 原生窗</span>
+                <span class="switch"><input type="checkbox" role="switch" id="pushToMacToggle" /><span class="switch-track"></span></span>
+              </label>
+            </div>
+
+            <div class="channel-cards" id="channelGroup" hidden>
+              <div class="sub-hint" style="margin-top:0;">显示通道支持多选，可同时开启「通道 C」与「通道 D」。</div>
+              <button class="ch-card active" type="button" data-channel="badge" id="chBadgeCard" aria-pressed="true">
+                <span class="ch-top"><span class="ch-title">通道 B · 浏览器图标角标</span><span class="ch-state">已开启</span></span>
+                <span class="ch-desc">工具栏显示简写，点开扩展查看完整答案与换序核对。</span>
+              </button>
+              <button class="ch-card" type="button" data-channel="page" id="chPageCard" aria-pressed="false">
+                <span class="ch-top"><span class="ch-title">通道 C · 页内液态玻璃浮窗</span><span class="ch-state">未开启</span></span>
+                <span class="ch-desc">网页内显示微边框浮窗，支持拖动、换序核对与解析切换。</span>
+              </button>
+              <button class="ch-card" type="button" data-channel="bookmark" id="chBookmarkCard" aria-pressed="false">
+                <span class="ch-top"><span class="ch-title" id="bookmarkChannelTitle">通道 D · 书签栏</span><span class="ch-state">未开启</span></span>
+                <span class="ch-desc">保留自定义名称并在后面追加答案（如「Web课程A」）。</span>
+              </button>
+            </div>
+
+            <div id="bookmarkOutputBox" class="sub-box" hidden>
+              <div class="bm-head">
+                <span class="bm-head-title" id="bookmarkBarTitleLabel">书签栏答案展示</span>
+                <span class="bm-preview" id="bookmarkFormatPreview">展示效果：学习笔记A</span>
+              </div>
+              <div class="field">
+                <label for="answerBookmarkSelect"><span>选择答案展示位</span></label>
+                <select id="answerBookmarkSelect" disabled></select>
+              </div>
+              <div class="field">
+                <label for="bookmarkStandbyInput"><span>自定义名称（出答案时追加答案）</span></label>
+                <div class="input-wrap">
+                  <input id="bookmarkStandbyInput" type="text" placeholder="学习笔记" maxlength="40" />
+                  <button class="btn-fetch" id="saveBookmarkTitleBtn" type="button">保存</button>
+                </div>
+              </div>
+              <div class="btn-row">
+                <button class="btn" id="refreshBookmarksBtn" type="button">刷新列表</button>
+                <button class="btn" id="removeManagedBookmarkBtn" type="button" hidden>移除默认书签</button>
+              </div>
+              <div class="sub-hint" id="bookmarkOutputHint" role="status">出答案后追加答案，清屏或关闭通道 D 自动恢复原名。</div>
+              <div class="bm-divider"></div>
+              <div class="sec-head" style="margin-bottom:5px;">
+                <span>文件夹与书签管理</span>
+                <span class="badge-val" id="bookmarkTreeCount"></span>
+              </div>
+              <div class="bm-folder-create">
+                <input id="newFolderNameInput" type="text" placeholder="新文件夹名称" maxlength="40" />
+                <select id="newFolderParentSelect" aria-label="新建文件夹位置"></select>
+                <button class="btn-fetch" id="createFolderBtn" type="button">添加</button>
+              </div>
+              <div id="bookmarkTreeList" class="bm-tree"><div class="bm-empty">正在读取书签栏结构…</div></div>
+            </div>
+
+            <div id="webhookConfigBox" class="sub-box" hidden>
+              <div class="field">
+                <label for="webhookUrlInput"><span>手机 / APK 接收服务地址</span></label>
+                <div class="input-wrap">
+                  <input id="webhookUrlInput" type="text" placeholder="http://127.0.0.1:18765/answer" />
+                  <button class="btn-fetch" id="testWebhookBtn" type="button">测试推送</button>
+                </div>
+                <div class="sub-hint">已连接知微桌面端时自动对齐内置 18765 接收服务，免开终端。</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="sub-section">
+            <div class="sec-head">
+              <span>识别布局与自动规则</span>
+              <div>
+                <button class="link-btn" id="togglePanelBtn" type="button" style="margin-right:8px;">显隐浮窗</button>
+                <button class="link-btn" id="resetPosBtn" type="button">重置位置</button>
+              </div>
+            </div>
+            <div class="field">
+              <label><span>页面题型结构</span></label>
+              <div class="seg-3" id="layoutGroup">
+                <button class="pill green active" type="button" data-layout="auto">自动判断</button>
+                <button class="pill green" type="button" data-layout="single">单题页</button>
+                <button class="pill green" type="button" data-layout="multi">同屏多题</button>
+              </div>
+            </div>
+            <div class="field">
+              <label><span>通道 C 展示内容</span></label>
+              <div class="seg-2" id="displayModeGroup">
+                <button class="pill active" type="button" data-mode="answer_only">紧凑纯答案</button>
+                <button class="pill" type="button" data-mode="qa">答案、题目与解析</button>
+              </div>
+            </div>
+            <div id="autoRulesNotice" class="auto-rules-notice" hidden>
+              顶部「自动」总开关当前关闭，以下自动触发规则暂不生效，手动识题与快捷键正常可用。
+            </div>
+            <div class="toggle-list">
+              <label class="toggle-row" id="autoRuleClickRow"><span>点击「上一题 / 下一题 / 答题卡」自动识题</span><input type="checkbox" id="clickAutoSolveToggle" checked /></label>
+              <label class="toggle-row" id="autoRuleScrollRow"><span>向下滚动到全新一批题号时自动续识</span><input type="checkbox" id="multiScrollAutoSolveToggle" /></label>
+              <label class="toggle-row"><span>智能主答题区自动裁剪</span><input type="checkbox" id="smartCropToggle" checked /></label>
+              <label class="toggle-row"><span>会话级答案缓存（回翻旧题秒出）</span><input type="checkbox" id="useCacheToggle" checked /></label>
+              <label class="toggle-row"><span>防 30s 无操作交卷保活</span><input type="checkbox" id="keepAliveToggle" checked /></label>
+              <label class="toggle-row"><span>仅在考试宝域名生效</span><input type="checkbox" id="examOnlyToggle" /></label>
+            </div>
+          </div>
+
+          <div class="sub-section" id="pageUiSettingsSec">
+            <div class="sec-head"><span>页内浮窗外观（通道 C）</span></div>
+            <div class="seg-3" id="themeGroup" style="margin-bottom:7px;">
+              <button class="pill green active" type="button" data-theme="auto">自动采色</button>
+              <button class="pill green" type="button" data-theme="light">浅色玻璃</button>
+              <button class="pill green" type="button" data-theme="footer">深色玻璃</button>
+            </div>
+            <div class="slider-row">
+              <span>平时透明度</span>
+              <input type="range" id="opacityRange" min="12" max="100" value="72" />
+              <span class="slider-val" id="opacityVal">72%</span>
+            </div>
+            <div class="slider-row">
+              <span>出答案后自动隐身</span>
+              <select id="autoHideSelect" style="width:130px;padding:4px 6px;">
+                <option value="0">不自动隐藏</option>
+                <option value="3">3 秒后隐身</option>
+                <option value="5">5 秒后隐身</option>
+                <option value="8">8 秒后隐身</option>
+              </select>
+            </div>
+            <div class="toggle-list">
+              <label class="toggle-row"><span>防窥模式（平时压低透明度，悬停清晰）</span><input type="checkbox" id="hoverRevealToggle" /></label>
+              <label class="toggle-row"><span>右下角显示极淡灰点触发器</span><input type="checkbox" id="showFabToggle" checked /></label>
+            </div>
+          </div>
         </div>
-      </div>
-    </div>
+      </details>
 
-    <div class="section">
-      <div class="sec-head">
-        <span>识别模式与手动操作</span>
-        <button class="link-btn" id="resetPosBtn" type="button">重置窗口位置</button>
-      </div>
+      <!-- 6. 低频设置手风琴 2：模型、API Key 与桌面同步详情 -->
+      <details class="acc-card" id="accModels">
+        <summary>
+          <span class="acc-title-wrap"><span class="acc-title-text">模型、API Key 与桌面同步详情（离线降级配置）</span></span>
+          <span class="acc-badge" id="accModelsBadge">未配置</span>
+        </summary>
+        <div class="acc-body">
+          <div class="sub-section">
+            <div class="sec-head">
+              <span>主力视觉模型</span>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span id="modelCountTag" class="badge-val"></span>
+                <button class="mini-btn" id="desktopReconnectBtn" type="button">重连桌面</button>
+              </div>
+            </div>
+            <div class="presets">
+              <button class="preset-btn" data-preset="relay" type="button">中转站</button>
+              <button class="preset-btn" data-preset="deepseek" type="button">DeepSeek</button>
+              <button class="preset-btn" data-preset="zhipu" type="button">智谱</button>
+              <button class="preset-btn" data-preset="qwen" type="button">阿里云百炼</button>
+              <button class="preset-btn" data-preset="gemini" type="button">Gemini</button>
+              <button class="preset-btn" data-preset="openai" type="button">OpenAI</button>
+            </div>
+            <div class="field">
+              <label for="endpointInput"><span>API 链接</span></label>
+              <input id="endpointInput" type="text" placeholder="https://api.kakouai.com" />
+              <div class="sub-hint" id="resolvedHint">请求地址 等待输入链接</div>
+            </div>
+            <div class="field">
+              <label for="apiKeyInput"><span>API Key 密钥</span></label>
+              <div class="input-wrap">
+                <input id="apiKeyInput" type="password" placeholder="sk-..." style="padding-right:30px;" />
+                <button class="eye-btn" id="toggleKeyBtn" type="button" aria-label="显示或隐藏密钥">
+                  <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
+              </div>
+              <div class="desktop-managed-hint" id="desktopKeyManagedHint" hidden>
+                当前为安全代理模式：API Key 仅存桌面端系统钥匙串，零明文落浏览器。如需离线独立运行请在桌面「多端协同」切换完整离线模式。
+              </div>
+            </div>
+            <div class="field">
+              <label for="modelInput"><span>主力视觉模型</span></label>
+              <div class="input-wrap" style="margin-bottom:5px;">
+                <input id="modelInput" type="text" placeholder="点「获取模型」或手填模型 ID" />
+                <button class="btn-fetch" id="fetchModelsBtn" type="button">获取模型</button>
+              </div>
+              <div class="sub-hint" id="primaryModelHint"></div>
+              <div id="modelPickerBox" style="display:none;">
+                <div class="model-bar">
+                  <input id="modelSearchInput" type="text" placeholder="搜索模型（vl / gemini / gpt / claude）..." />
+                  <label class="mini-check"><input type="checkbox" id="visionOnlyCheck" /><span>仅视觉</span></label>
+                </div>
+                <select id="modelSelect" size="1"></select>
+                <div class="sub-hint" id="modelRawHint"></div>
+              </div>
+            </div>
+            <div class="field">
+              <label><span>推理档位（Reasoning Effort）</span><span class="badge-val" id="effortBadge">默认</span></label>
+              <div class="tier-grid" id="effortGroup">
+                <button class="pill active" type="button" data-effort="">默认</button>
+                <button class="pill" type="button" data-effort="none">关</button>
+                <button class="pill" type="button" data-effort="minimal">极低</button>
+                <button class="pill" type="button" data-effort="low">低</button>
+                <button class="pill" type="button" data-effort="medium">中</button>
+                <button class="pill" type="button" data-effort="high">高</button>
+                <button class="pill" type="button" data-effort="xhigh">极高</button>
+              </div>
+              <div class="sub-hint" id="effortDesc">默认：由中转站或模型决定推理深度。</div>
+            </div>
+            <div class="field">
+              <label><span>识图清晰度（Image Detail）</span><span class="badge-val" id="detailBadge">自动</span></label>
+              <div class="seg-3" id="detailGroup">
+                <button class="pill active" type="button" data-detail="auto">自动 (auto)</button>
+                <button class="pill" type="button" data-detail="low">极速 (low)</button>
+                <button class="pill" type="button" data-detail="high">高清 (high)</button>
+              </div>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-primary" id="saveBtn" type="button">保存配置</button>
+              <button class="btn btn-emerald" id="testBtn" type="button">测试主线（含识图）</button>
+            </div>
+          </div>
 
-      <div class="field">
-        <label><span>页面题型结构（适配考试宝单题与多题刷题平台）</span></label>
-        <div class="seg-3" id="layoutGroup">
-          <button class="pill green active" type="button" data-layout="auto">自动判断</button>
-          <button class="pill green" type="button" data-layout="single">单题页模式</button>
-          <button class="pill green" type="button" data-layout="multi">同屏多题模式</button>
+          <div class="sub-section">
+            <label class="toggle-row" style="font-weight:650;">
+              <span>启用备用容灾模型（异常自动切备线）</span>
+              <span class="switch"><input type="checkbox" role="switch" id="backupEnabledToggle" /><span class="switch-track"></span></span>
+            </label>
+            <div id="backupBox" class="sub-box" style="display:none;">
+              <div class="presets">
+                <button class="preset-btn" data-target="backup" data-preset="relay" type="button">中转站</button>
+                <button class="preset-btn" data-target="backup" data-preset="deepseek" type="button">DeepSeek</button>
+                <button class="preset-btn" data-target="backup" data-preset="zhipu" type="button">智谱</button>
+                <button class="preset-btn" data-target="backup" data-preset="qwen" type="button">百炼</button>
+                <button class="preset-btn" data-target="backup" data-preset="gemini" type="button">Gemini</button>
+                <button class="preset-btn" data-target="backup" data-preset="openai" type="button">OpenAI</button>
+              </div>
+              <div class="field">
+                <label for="backupEndpointInput"><span>备用接口地址（留空复用主线）</span></label>
+                <input id="backupEndpointInput" type="text" placeholder="留空复用主线地址" />
+                <div class="sub-hint" id="backupResolvedHint">请求地址 复用主线地址</div>
+              </div>
+              <div class="field">
+                <label for="backupKeyInput"><span>备用 API Key</span></label>
+                <div class="input-wrap">
+                  <input id="backupKeyInput" type="password" placeholder="同源可留空" style="padding-right:30px;" />
+                  <button class="eye-btn" id="toggleBackupKeyBtn" type="button" aria-label="显示或隐藏备用密钥">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                  </button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="backupModelInput"><span>备用视觉模型</span><span id="backupModelCountTag" class="badge-val"></span></label>
+                <div class="input-wrap" style="margin-bottom:5px;">
+                  <input id="backupModelInput" type="text" placeholder="点击「获取模型」或手填" />
+                  <button class="btn-fetch" id="fetchBackupModelsBtn" type="button">获取模型</button>
+                </div>
+                <div class="sub-hint" id="backupModelHint"></div>
+                <div id="backupModelPickerBox" style="display:none;">
+                  <div class="model-bar">
+                    <input id="backupModelSearchInput" type="text" placeholder="搜索备用模型..." />
+                    <label class="mini-check"><input type="checkbox" id="backupVisionOnlyCheck" /><span>仅视觉</span></label>
+                  </div>
+                  <select id="backupModelSelect" size="1" aria-label="备用模型列表"></select>
+                  <div class="sub-hint" id="backupModelRawHint"></div>
+                </div>
+              </div>
+              <div class="field">
+                <label for="backupEffortSelect"><span>备用推理档位</span></label>
+                <select id="backupEffortSelect">
+                  <option value="">默认</option>
+                  <option value="none">关闭 (none)</option>
+                  <option value="minimal">极低 (minimal)</option>
+                  <option value="low" selected>低 (low · 推荐)</option>
+                  <option value="medium">中 (medium)</option>
+                  <option value="high">高 (high)</option>
+                  <option value="xhigh">极高 (xhigh)</option>
+                </select>
+                <div class="sub-hint" id="backupThinkingHint"></div>
+              </div>
+              <div class="btn-row">
+                <button class="btn" id="testBackupBtn" type="button">测试备用线路</button>
+              </div>
+            </div>
+          </div>
         </div>
-      </div>
+      </details>
 
-      <div class="field">
-        <label><span>答案内容</span></label>
-        <div class="seg-2" id="displayModeGroup">
-          <button class="pill active" type="button" data-mode="answer_only">纯答案</button>
-          <button class="pill" type="button" data-mode="qa">答案、题目与解析</button>
+      <!-- 7. 低频设置手风琴 3：考纲提示词与快捷键 -->
+      <details class="acc-card" id="accSyllabus">
+        <summary>
+          <span class="acc-title-wrap"><span class="acc-title-text">考纲提示词、快捷键与配置迁移</span></span>
+          <span class="acc-badge" id="accSyllabusBadge">前端</span>
+        </summary>
+        <div class="acc-body">
+          <div class="sub-section">
+            <div class="sec-head"><span>考纲提示词模板</span></div>
+            <div class="seg-3" id="syllabusGroup" style="margin-bottom:6px;">
+              <button class="pill active" type="button" data-syllabus="frontend">前端专版</button>
+              <button class="pill" type="button" data-syllabus="general">通用全科</button>
+              <button class="pill" type="button" data-syllabus="custom">自定义</button>
+            </div>
+            <div id="customPromptBox" style="display:none;">
+              <textarea id="customPromptInput" placeholder="输入当前考试科目范围与易错判分要求..."></textarea>
+              <div class="btn-row"><button class="btn btn-primary" id="saveSyllabusBtn" type="button">保存自定义考纲</button></div>
+            </div>
+            <div class="sub-hint" id="syllabusHint">当前：内置前端开发 11 大考点与高频易错判分口径。</div>
+          </div>
+
+          <div class="sub-section">
+            <div class="sec-head">
+              <span>快捷键与老板键</span>
+              <div>
+                <button class="link-btn" id="openChromeShortcutsBtn" type="button" style="margin-right:8px;">浏览器键位</button>
+                <button class="link-btn" id="resetKeysBtn" type="button">恢复默认</button>
+              </div>
+            </div>
+            <div class="native-tip"><strong>已注册全局快捷键</strong><br /><span id="registeredShortcuts">正在读取…</span></div>
+            <label class="toggle-row" style="margin-bottom:7px;">
+              <span id="doubleOptLabel">双击修饰键立即识题</span>
+              <input type="checkbox" id="doubleOptToggle" checked />
+            </label>
+            <div class="shortcut-grid">
+              <div class="shortcut-item"><span>页内·识题</span><button class="key-rec-btn" data-action="solve" id="keyBtn_solve" type="button">读取中</button></div>
+              <div class="shortcut-item"><span>页内·框选</span><button class="key-rec-btn" data-action="crop" id="keyBtn_crop" type="button">读取中</button></div>
+              <div class="shortcut-item"><span>页内·清屏</span><button class="key-rec-btn" data-action="toggle" id="keyBtn_toggle" type="button">读取中</button></div>
+              <div class="shortcut-item"><span>页内·切模式</span><button class="key-rec-btn" data-action="mode" id="keyBtn_mode" type="button">读取中</button></div>
+              <div class="shortcut-item"><span>页内·自动识别</span><button class="key-rec-btn" data-action="auto" id="keyBtn_auto" type="button">读取中</button></div>
+              <div class="shortcut-item"><span>页内·通道 B</span><button class="key-rec-btn" data-action="badge" id="keyBtn_badge" type="button">读取中</button></div>
+              <div class="shortcut-item" style="grid-column: 1 / -1;"><span>页内·工具栏图标隐身</span><button class="key-rec-btn" data-action="icon" id="keyBtn_icon" type="button">读取中</button></div>
+            </div>
+            <div class="key-tester" id="keyTester" tabindex="0">点击测试按键</div>
+          </div>
+
+          <div class="sub-section">
+            <div class="sec-head"><span>配置备份与迁移</span></div>
+            <div class="btn-row" style="margin-top:0;">
+              <button class="btn" id="exportCfgBtn" type="button">导出配置 JSON</button>
+              <button class="btn" id="importCfgBtn" type="button">导入配置 JSON</button>
+            </div>
+            <input type="file" id="importFileInput" accept=".json,application/json" style="display:none;" />
+          </div>
         </div>
-      </div>
+      </details>
 
-      <div class="btn-row" style="margin-bottom:9px;">
-        <button class="btn btn-secondary" id="togglePanelBtn" type="button">显隐弹窗</button>
-        <button class="btn btn-primary" id="quickSolveBtn" type="button">立即识题</button>
-        <button class="btn btn-secondary" id="quickCropBtn" type="button">框选识题</button>
-      </div>
-
-      <div id="autoRulesNotice" class="auto-rules-notice" hidden>
-        顶部「自动识别」总开关当前为关闭状态，以下自动触发规则暂不生效，已保留你的勾选设置；上方手动识题与快捷键仍可正常使用。
-      </div>
-
-      <div class="toggle-list">
-        <label class="toggle-row" id="autoRuleClickRow">
-          <span>点击「上一题 / 下一题 / 答题卡题号」自动识题</span>
-          <input type="checkbox" id="clickAutoSolveToggle" checked />
-        </label>
-        <label class="toggle-row" id="autoRuleScrollRow">
-          <span>向下滚动到全新一批题号时自动续识</span>
-          <input type="checkbox" id="multiScrollAutoSolveToggle" />
-        </label>
-        <label class="toggle-row">
-          <span>智能主答题区自动裁剪（单题提速，多题保留全屏）</span>
-          <input type="checkbox" id="smartCropToggle" checked />
-        </label>
-        <label class="toggle-row">
-          <span>会话级答案缓存（回翻旧题直接命中）</span>
-          <input type="checkbox" id="useCacheToggle" checked />
-        </label>
-        <label class="toggle-row">
-          <span>防 30s 无操作交卷（静止 12s 微动 + 18s 提醒）</span>
-          <input type="checkbox" id="keepAliveToggle" checked />
-        </label>
-        <label class="toggle-row">
-          <span>仅在考试宝域名生效（其他刷题站请取消勾选）</span>
-          <input type="checkbox" id="examOnlyToggle" />
-        </label>
-      </div>
-    </div>
-
-    <div class="section" id="pageUiSettingsSec">
-      <div class="sec-head"><span>页内浮窗外观（通道 C 生效）</span></div>
-
-      <div class="seg-3" id="themeGroup" style="margin-bottom:6px;">
-        <button class="pill green active" type="button" data-theme="auto">自动采色</button>
-        <button class="pill green" type="button" data-theme="light">浅灰白底</button>
-        <button class="pill green" type="button" data-theme="footer">深灰暗底</button>
-      </div>
-
-      <div class="slider-row">
-        <span>平时透明度</span>
-        <input type="range" id="opacityRange" min="12" max="100" value="72" />
-        <span class="slider-val" id="opacityVal">72%</span>
-      </div>
-
-      <div class="slider-row">
-        <span>出答案后自动隐身</span>
-        <select id="autoHideSelect" style="width:140px;padding:4px 6px;">
-          <option value="0">不自动隐藏</option>
-          <option value="3">3 秒后自动隐身</option>
-          <option value="5">5 秒后自动隐身</option>
-          <option value="8">8 秒后自动隐身</option>
-        </select>
-      </div>
-
-      <div class="toggle-list">
-        <label class="toggle-row">
-          <span>防窥模式（平时压低透明度，悬停才清晰）</span>
-          <input type="checkbox" id="hoverRevealToggle" />
-        </label>
-        <label class="toggle-row">
-          <span>右下角显示极淡灰点触发器（悬停展开）</span>
-          <input type="checkbox" id="showFabToggle" checked />
-        </label>
-      </div>
-    </div>
-  </div>
-
-  <!-- ==================== TAB 3: 考纲与快捷键 ==================== -->
-  <div class="tab-pane" id="tab_ext">
-    <div class="section">
-      <div class="sec-head"><span>模块化考纲提示词（跨科目复用）</span></div>
-      <div class="seg-3" id="syllabusGroup" style="margin-bottom:8px;">
-        <button class="pill active" type="button" data-syllabus="frontend">前端开发专版</button>
-        <button class="pill" type="button" data-syllabus="general">通用全科模式</button>
-        <button class="pill" type="button" data-syllabus="custom">自定义考纲</button>
-      </div>
-      <div id="customPromptBox" style="display:none;">
-        <textarea id="customPromptInput" placeholder="输入你当前考试的科目范围、易错判分口径或特殊要求，例如：计算机网络/数据结构/Java后端..."></textarea>
-        <div class="btn-row">
-          <button class="btn btn-primary" id="saveSyllabusBtn" type="button">保存自定义考纲</button>
+      <!-- 8. 低频手风琴 4：双向同步识题历史 -->
+      <details class="acc-card" id="accHistory">
+        <summary>
+          <span class="acc-title-wrap"><span class="acc-title-text">识题历史与桌面双向同步记录</span></span>
+          <span class="acc-badge" id="historyCount">0 条</span>
+        </summary>
+        <div class="acc-body">
+          <div class="sub-section">
+            <div class="btn-row" style="margin-top:0;">
+              <button class="btn" id="exportHistoryMarkdown" type="button" disabled>导出 Markdown</button>
+              <button class="btn" id="exportHistoryJson" type="button" disabled>导出 JSON</button>
+              <button class="btn btn-danger" id="clearHistoryBtn" type="button" disabled>清空记录</button>
+            </div>
+            <div id="historyList"><p class="sub-hint">暂无识题记录</p></div>
+          </div>
         </div>
-      </div>
-      <div class="sub-hint" id="syllabusHint">当前：内置前端开发 11 大考点与高频易错判分口径。</div>
-    </div>
-
-    <div class="section">
-      <div class="sec-head">
-        <span>快捷键与老板键（彻底清屏）</span>
-        <div>
-          <button class="link-btn" id="openChromeShortcutsBtn" type="button" style="margin-right:8px;">配置浏览器键位</button>
-          <button class="link-btn" id="resetKeysBtn" type="button">恢复默认</button>
-        </div>
-      </div>
-
-      <div class="native-tip">
-        <strong>浏览器已注册的快捷键</strong><br />
-        <span id="registeredShortcuts">正在读取键位…</span>
-      </div>
-
-      <label class="toggle-row" style="margin-bottom:8px;">
-        <span id="doubleOptLabel">双击修饰键立即识题</span>
-        <input type="checkbox" id="doubleOptToggle" checked />
-      </label>
-
-      <div class="shortcut-grid">
-        <div class="shortcut-item"><span>页内·识题</span><button class="key-rec-btn" data-action="solve" id="keyBtn_solve" type="button">读取中</button></div>
-        <div class="shortcut-item"><span>页内·框选</span><button class="key-rec-btn" data-action="crop" id="keyBtn_crop" type="button">读取中</button></div>
-        <div class="shortcut-item"><span>页内·清屏</span><button class="key-rec-btn" data-action="toggle" id="keyBtn_toggle" type="button">读取中</button></div>
-        <div class="shortcut-item"><span>页内·切模式</span><button class="key-rec-btn" data-action="mode" id="keyBtn_mode" type="button">读取中</button></div>
-        <div class="shortcut-item"><span>页内·自动识别</span><button class="key-rec-btn" data-action="auto" id="keyBtn_auto" type="button">读取中</button></div>
-        <div class="shortcut-item"><span>页内·通道 B</span><button class="key-rec-btn" data-action="badge" id="keyBtn_badge" type="button">读取中</button></div>
-        <div class="shortcut-item" style="grid-column: 1 / -1;"><span>页内·工具栏图标隐身（透明显隐）</span><button class="key-rec-btn" data-action="icon" id="keyBtn_icon" type="button">读取中</button></div>
-      </div>
-      <div class="sub-hint">浏览器不支持扩展通过 API 取消固定图标；「图标隐身」会将工具栏图标切换为全透明并清空角标（仍保留空白点击位），如需连占位一并隐藏请在浏览器拼图菜单取消固定。</div>
-
-      <div class="key-tester" id="keyTester" tabindex="0">点击测试按键</div>
-    </div>
-
-    <div class="section">
-      <div class="sec-head"><span>配置备份与迁移</span></div>
-      <div class="btn-row" style="margin-top:0;">
-        <button class="btn btn-secondary" id="exportCfgBtn" type="button">导出配置 JSON</button>
-        <button class="btn btn-secondary" id="importCfgBtn" type="button">导入配置 JSON</button>
-      </div>
-      <input type="file" id="importFileInput" accept=".json,application/json" style="display:none;" />
-    </div>
-  </div>
-
-  <!-- ==================== TAB 4: 识题历史 ==================== -->
-  <div class="tab-pane" id="tab_history">
-    <div class="section">
-      <div class="sec-head"><span>最近 200 条识题结果</span><span id="historyCount" aria-live="polite"></span></div>
-      <div class="btn-row">
-        <button class="btn btn-secondary" id="exportHistoryMarkdown" type="button" disabled>导出 Markdown</button>
-        <button class="btn btn-secondary" id="exportHistoryJson" type="button" disabled>导出 JSON</button>
-        <button class="btn btn-danger" id="clearHistoryBtn" type="button" disabled>清空记录</button>
-      </div>
-      <div id="historyList"><p class="sub-hint">暂无识题记录</p></div>
-    </div>
-  </div>
+      </details>
     </main>
 
+    <!-- 底部紧凑体检条与状态栏 -->
     <footer class="popup-footer">
-      <div id="globalStatus" class="global-status status-info" role="status">点「考前一键体检」检查模型与当前通道。</div>
+      <div class="health-strip">
+        <div class="health-dots">
+          <span class="h-item" id="hApi" title="模型/代理状态"><span class="h-dot" id="hApiDot"></span><span id="hApiTxt">模型</span></span>
+          <span class="h-item" id="hPage" title="当前网页注入"><span class="h-dot" id="hPageDot"></span><span id="hPageTxt">网页</span></span>
+          <span class="h-item" id="hChan" title="输出通道"><span class="h-dot" id="hChanDot"></span><span id="hChanTxt">通道</span></span>
+          <span class="h-item" id="hBak" title="备用容灾"><span class="h-dot" id="hBakDot"></span><span id="hBakTxt">备线</span></span>
+        </div>
+        <button class="check-btn" id="healthCheckBtn" type="button">考前体检</button>
+      </div>
+      <div id="globalStatus" class="global-status status-info" role="status">就绪 · 选定策略后点击「立即识题」或「全量同步」。</div>
     </footer>
 
     <div class="resize-handle resize-w" data-resize="w" aria-hidden="true"></div>
