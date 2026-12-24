@@ -212,6 +212,7 @@ jobs:
           cp -f releases/exam-assistant-v2.5-android-debug.apk dist-release/exam-assistant-v2.5-android-debug.apk
           if [ "${{ needs.meta.outputs.include_android_preview }}" = "true" ]; then
             node scripts/repack-android-apk.mjs --output "dist-release/Lucid-${{ needs.meta.outputs.version }}-android-preview-debug.apk"
+            rm -f dist-release/*.idsig
           fi
           ls -lh dist-release/
       - uses: actions/upload-artifact@v4
