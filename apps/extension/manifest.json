@@ -1,0 +1,92 @@
+{
+  "manifest_version": 3,
+  "name": "知微 · Lucid",
+  "version": "2.5",
+  "description": "轻量的页面视觉解析与离线题库复习工具，支持多通道展示、历史导出与跨端实时同步。",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "知微 · Lucid",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "commands": {
+    "solve_full": {
+      "suggested_key": {
+        "default": "Alt+Shift+1",
+        "mac": "Alt+Shift+1",
+        "windows": "Alt+Shift+1"
+      },
+      "description": "智能识题（自适应单题裁剪或同屏多题）"
+    },
+    "solve_crop": {
+      "suggested_key": {
+        "default": "Alt+Shift+2",
+        "mac": "Alt+Shift+2",
+        "windows": "Alt+Shift+2"
+      },
+      "description": "手动框选单题识题"
+    },
+    "boss_hide": {
+      "suggested_key": {
+        "default": "Alt+Shift+3",
+        "mac": "Alt+Shift+3",
+        "windows": "Alt+Shift+3"
+      },
+      "description": "老板键：一键彻底清屏/恢复（连灰点与角标清除）"
+    },
+    "switch_mode": {
+      "suggested_key": {
+        "default": "Alt+Shift+4",
+        "mac": "Alt+Shift+4",
+        "windows": "Alt+Shift+4"
+      },
+      "description": "切换纯答案/题+答弹窗模式"
+    },
+    "toggle_auto": {
+      "description": "切换自动识别开关（开启/关闭）"
+    },
+    "toggle_badge": {
+      "description": "开启/关闭通道 B（浏览器图标角标）"
+    },
+    "toggle_icon": {
+      "description": "切换工具栏图标隐身/显示（透明隐藏）"
+    }
+  },
+  "permissions": [
+    "tabs",
+    "activeTab",
+    "storage",
+    "scripting",
+    "bookmarks",
+    "nativeMessaging"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "output-settings.js",
+        "shortcuts.js",
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

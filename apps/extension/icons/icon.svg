@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="8" y1="4" x2="120" y2="124" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#212C4A"/>
+      <stop offset="52%" stop-color="#141B30"/>
+      <stop offset="100%" stop-color="#0B0F1A"/>
+    </linearGradient>
+    <radialGradient id="ambient" cx="50%" cy="20%" r="76%" fx="46%" fy="16%">
+      <stop offset="0%" stop-color="#6084FF" stop-opacity="0.38"/>
+      <stop offset="56%" stop-color="#3B5BDB" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#0B0F1A" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="64" y1="1" x2="64" y2="127" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.34"/>
+      <stop offset="42%" stop-color="#93C5FD" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.06"/>
+    </linearGradient>
+    <linearGradient id="blade1" x1="30" y1="30" x2="86" y2="86" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="58%" stop-color="#E2EAFF"/>
+      <stop offset="100%" stop-color="#9BB4FF"/>
+    </linearGradient>
+    <linearGradient id="blade2" x1="98" y1="42" x2="44" y2="98" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8BC0FF"/>
+      <stop offset="52%" stop-color="#5575FF"/>
+      <stop offset="100%" stop-color="#3551D6"/>
+    </linearGradient>
+    <radialGradient id="coreHalo" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#84B0FF" stop-opacity="0.50"/>
+      <stop offset="65%" stop-color="#4F6EF7" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#4F6EF7" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="orb" cx="36%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="68%" stop-color="#E8F0FF"/>
+      <stop offset="100%" stop-color="#AAC4FF"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 全出血圆角方底，最大限度减少外围留白 -->
+  <path d="M 64 0.5 L 92 0.5 C 117 0.5, 127.5 11, 127.5 36 L 127.5 92 C 127.5 117, 117 127.5, 92 127.5 L 36 127.5 C 11 127.5, 0.5 117, 0.5 92 L 0.5 36 C 0.5 11, 11 0.5, 36 0.5 Z" fill="url(#bg)"/>
+  <path d="M 64 0.5 L 92 0.5 C 117 0.5, 127.5 11, 127.5 36 L 127.5 92 C 127.5 117, 117 127.5, 92 127.5 L 36 127.5 C 11 127.5, 0.5 117, 0.5 92 L 0.5 36 C 0.5 11, 11 0.5, 36 0.5 Z" fill="url(#ambient)"/>
+  <path d="M 64 1.5 L 92 1.5 C 116 1.5, 126.5 12, 126.5 36 L 126.5 92 C 126.5 116, 116 126.5, 92 126.5 L 36 126.5 C 12 126.5, 1.5 116, 1.5 92 L 1.5 36 C 1.5 12, 12 1.5, 36 1.5 Z" fill="none" stroke="url(#rim)" stroke-width="2"/>
+
+  <!-- 等比放大图标主体（1.42x），在 16px/32px 工具栏尺寸下保持高辨识度 -->
+  <g transform="translate(64 64) scale(1.42) translate(-64 -64)">
+    <circle cx="64" cy="64" r="24" fill="url(#coreHalo)"/>
+    <path d="M 32.3 83.1 A 37 37 0 0 1 83.1 32.3 A 54 54 0 0 0 32.3 83.1 Z" fill="url(#blade1)"/>
+    <path d="M 95.7 44.9 A 37 37 0 0 1 44.9 95.7 A 54 54 0 0 0 95.7 44.9 Z" fill="url(#blade2)"/>
+    <circle cx="64" cy="64" r="11.5" fill="url(#orb)"/>
+  </g>
+</svg>

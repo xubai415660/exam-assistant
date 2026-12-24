@@ -1,0 +1,16 @@
+node_modules/
+dist/
+apps/desktop/dist/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/resources/
+legacy/anti-record-receiver/.build/
+__pycache__/
+*.pyc
+.env
+.env.*
+*.db
+*.sqlite
+*.sqlite3
+.DS_Store
+*.log
+*.lucidbackup

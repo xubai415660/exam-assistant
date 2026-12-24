@@ -1,0 +1,195 @@
+{
+  "description": "知微 · Lucid TS/Rust 双端共享题库匹配 Golden Test 用例集",
+  "banks": [
+    {
+      "id": "bank-fe-1",
+      "name": "前端高频题库",
+      "enabled": true,
+      "priority": 10,
+      "questions": [
+        {
+          "number": "1",
+          "type": "单选题",
+          "prompt": "以下关于 CSS 中 flex: 1 说法正确的是（）",
+          "options": [
+            "等价于 flex: 1 1 0%",
+            "等价于 flex-grow: 1",
+            "等价于 flex: 1 0 auto",
+            "无法用于弹性子项"
+          ],
+          "answer": "A"
+        },
+        {
+          "number": "2",
+          "type": "多选题",
+          "prompt": "下列属于 ES6 (ES2015) 新增特性的有",
+          "options": ["Symbol", "BigInt", "Set", "Map"],
+          "answer": "ACD"
+        },
+        {
+          "number": "3",
+          "type": "判断题",
+          "prompt": "let 和 const 声明的变量不存在变量提升，因此在声明前访问会抛出 ReferenceError。",
+          "options": [],
+          "answer": "错误",
+          "judgeValue": "false"
+        },
+        {
+          "number": "4",
+          "type": "单选题",
+          "prompt": "HTTP 状态码 304 表示资源未修改，客户端可继续使用本地缓存。",
+          "options": ["正确描述", "错误描述", "仅用于 POST", "服务器崩溃"],
+          "answer": "A"
+        }
+      ]
+    },
+    {
+      "id": "bank-conflict",
+      "name": "冲突测试题库",
+      "enabled": true,
+      "priority": 20,
+      "questions": [
+        {
+          "number": "99",
+          "type": "单选题",
+          "prompt": "HTTP 状态码 304 表示资源未修改，客户端可继续使用本地缓存。",
+          "options": ["正确描述", "错误描述", "仅用于 POST", "服务器崩溃"],
+          "answer": "B"
+        }
+      ]
+    },
+    {
+      "id": "bank-disabled",
+      "name": "已停用题库",
+      "enabled": false,
+      "priority": 1,
+      "questions": [
+        {
+          "number": "1",
+          "type": "单选题",
+          "prompt": "停用题库中的测试题目不应被检索命中",
+          "options": ["A1", "B1", "C1", "D1"],
+          "answer": "A"
+        }
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "name": "选项换序精确重映射（单选 A -> C）",
+      "options": { "ocrTolerance": false },
+      "pageQuestion": {
+        "pageNumber": 1,
+        "type": "单选题",
+        "stem": "1. (2分) 以下关于 CSS 中 flex: 1 说法正确的是（  ）？",
+        "options": [
+          { "letter": "A", "text": "无法用于弹性子项" },
+          { "letter": "B", "text": "等价于 flex-grow: 1" },
+          { "letter": "C", "text": "等价于 flex: 1 1 0%" },
+          { "letter": "D", "text": "等价于 flex: 1 0 auto" }
+        ]
+      },
+      "expectStatus": "hit",
+      "expectLetters": "C",
+      "expectReordered": true
+    },
+    {
+      "name": "多选题换序重映射（ACD -> ABD）",
+      "options": { "ocrTolerance": false },
+      "pageQuestion": {
+        "pageNumber": 2,
+        "type": "多选题",
+        "stem": "【多选题】2、下列属于 ES6 (ES2015) 新增特性的有：",
+        "options": [
+          { "letter": "A", "text": "Map" },
+          { "letter": "B", "text": "Symbol" },
+          { "letter": "C", "text": "BigInt" },
+          { "letter": "D", "text": "Set" }
+        ]
+      },
+      "expectStatus": "hit",
+      "expectLetters": "ABD",
+      "expectReordered": true
+    },
+    {
+      "name": "判断题页面反序（A=错误, B=正确）严禁默认 A=正确",
+      "options": { "ocrTolerance": false },
+      "pageQuestion": {
+        "pageNumber": 3,
+        "type": "判断题",
+        "stem": "3. let 和 const 声明的变量不存在变量提升，因此在声明前访问会抛出 ReferenceError",
+        "options": [
+          { "letter": "A", "text": "错误" },
+          { "letter": "B", "text": "正确" }
+        ]
+      },
+      "expectStatus": "hit",
+      "expectLetters": "A"
+    },
+    {
+      "name": "多题库答案冲突默认返回 conflict 安全回退模型",
+      "options": { "ocrTolerance": false },
+      "pageQuestion": {
+        "pageNumber": 4,
+        "type": "单选题",
+        "stem": "HTTP 状态码 304 表示资源未修改，客户端可继续使用本地缓存",
+        "options": [
+          { "letter": "A", "text": "正确描述" },
+          { "letter": "B", "text": "错误描述" },
+          { "letter": "C", "text": "仅用于 POST" },
+          { "letter": "D", "text": "服务器崩溃" }
+        ]
+      },
+      "expectStatus": "conflict"
+    },
+    {
+      "name": "已停用题库不参与匹配",
+      "options": { "ocrTolerance": true },
+      "pageQuestion": {
+        "pageNumber": 5,
+        "type": "单选题",
+        "stem": "停用题库中的测试题目不应被检索命中",
+        "options": [
+          { "letter": "A", "text": "A1" },
+          { "letter": "B", "text": "B1" },
+          { "letter": "C", "text": "C1" },
+          { "letter": "D", "text": "D1" }
+        ]
+      },
+      "expectStatus": "miss"
+    },
+    {
+      "name": "OCR 轻度容错：单字形近误识允许命中",
+      "options": { "ocrTolerance": true },
+      "pageQuestion": {
+        "pageNumber": 6,
+        "type": "单选题",
+        "stem": "以下关于 CSS 中 flex: 1 说法止确的是",
+        "options": [
+          { "letter": "A", "text": "等价于 flex: 1 1 0%" },
+          { "letter": "B", "text": "等价于 flex-grow: 1" },
+          { "letter": "C", "text": "等价于 flex: 1 0 auto" },
+          { "letter": "D", "text": "无法用于弹性子项" }
+        ]
+      },
+      "expectStatus": "hit",
+      "expectLetters": "A"
+    },
+    {
+      "name": "OCR 容错安全红线：否定词变化（正确 -> 不正确）绝不误命中",
+      "options": { "ocrTolerance": true },
+      "pageQuestion": {
+        "pageNumber": 7,
+        "type": "单选题",
+        "stem": "以下关于 CSS 中 flex: 1 说法不正确的是",
+        "options": [
+          { "letter": "A", "text": "等价于 flex: 1 1 0%" },
+          { "letter": "B", "text": "等价于 flex-grow: 1" },
+          { "letter": "C", "text": "等价于 flex: 1 0 auto" },
+          { "letter": "D", "text": "无法用于弹性子项" }
+        ]
+      },
+      "expectStatus": "miss"
+    }
+  ]
+}

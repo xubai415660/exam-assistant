@@ -1,0 +1,15 @@
+{
+  "name": "lucid-monorepo",
+  "version": "3.0.0-alpha.1",
+  "private": true,
+  "scripts": {
+    "test:core": "pnpm --filter @lucid/shared-core test",
+    "test:protocol": "pnpm --filter @lucid/protocol test",
+    "test:all": "pnpm test:core && pnpm test:protocol",
+    "sync:assets": "node scripts/sync-bundle-assets.mjs",
+    "pack:extension": "node scripts/pack-extension.mjs",
+    "dev:desktop": "pnpm --filter @lucid/desktop tauri dev",
+    "build:desktop": "pnpm sync:assets && pnpm --filter @lucid/desktop tauri build",
+    "check:desktop": "pnpm --filter @lucid/desktop typecheck && pnpm --filter @lucid/desktop build"
+  }
+}

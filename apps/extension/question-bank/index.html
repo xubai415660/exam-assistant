@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>题库 - 知微 · Lucid</title>
+  <link rel="icon" href="../icons/icon48.png" />
+  <link rel="stylesheet" href="styles.css" />
+  <script type="module" src="index.js"></script>
+</head>
+<body>
+  <main>
+    <header class="page-header">
+      <div>
+        <h1>题库</h1>
+        <p>导入本地 Excel，按题型和关键词复习。</p>
+      </div>
+      <div class="header-actions" style="display:flex;gap:8px;align-items:center;">
+        <button type="button" id="delete-bank" hidden>删除所选题库</button>
+        <label class="file-picker">
+          <span>导入 Excel</span>
+          <input id="import-file" aria-label="导入 Excel" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+        </label>
+      </div>
+    </header>
+    <p id="import-status" role="status" hidden></p>
+    <section id="import-preview" class="panel" aria-labelledby="preview-title" hidden>
+      <h2 id="preview-title">导入预览</h2>
+      <p id="preview-name" class="preview-name"></p>
+      <p id="preview-summary"></p>
+      <details id="preview-errors" class="validation" open hidden>
+        <summary>查看校验详情</summary>
+        <ul id="issue-list"></ul>
+      </details>
+      <div class="button-row">
+        <button type="button" id="cancel-import">取消</button>
+        <button type="button" id="confirm-import" class="primary">确认导入</button>
+      </div>
+    </section>
+    <section aria-labelledby="review-title" class="panel">
+      <h2 id="review-title">查题与复习</h2>
+      <form class="filters" role="search">
+        <label>题干关键词<input id="keyword" type="search" placeholder="输入题干中的文字" /></label>
+        <label>题型<select id="type-filter">
+          <option value="">全部题型</option>
+          <option>单选题</option>
+          <option>多选题</option>
+          <option>判断题</option>
+        </select></label>
+        <label>题库<select id="bank-filter"><option value="">全部题库</option></select></label>
+      </form>
+      <p id="result-count" role="status">正在读取本地题库…</p>
+      <p id="empty-state" hidden></p>
+      <div id="question-list"></div>
+      <nav id="pagination" aria-label="题目分页" class="button-row" hidden>
+        <button type="button" id="previous-page">上一页</button>
+        <span id="page-number"></span>
+        <button type="button" id="next-page">下一页</button>
+      </nav>
+    </section>
+  </main>
+</body>
+</html>
