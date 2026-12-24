@@ -56,10 +56,10 @@ cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets
 - 核对同步版本：`package.json`、`apps/desktop/package.json`、`apps/desktop/src-tauri/tauri.conf.json`、`apps/extension/manifest.json`；
 - 确认 `04-功能台账` Changelog 已写入本版本摘要，且 `git status` 无 `.venv/`、`.DS_Store`、`resources/`、`*.db` 等污染文件。
 
-### 步骤 3：打包、合入与归档
-1. 打包桌面端（`pnpm build:desktop`）与浏览器扩展（`pnpm pack:extension`），在目标机器完成安装与核心主链路抽检；
-2. 将验收通过的 `dev` 推送至 `origin/dev`，再通过 PR 或快进合并入 `main` 并打版本标签（如 `git tag v3.0.0`）；
-3. 归档发布包至 `releases/`（保留上一稳定版本备份包以便回退），发版完成后立即切回 `dev` 分支开启下一轮迭代。
+### 步骤 3：打包、合入与自动发布 GitHub Releases
+1. 将验收通过的 `dev` 推送至 `origin/dev`，通过 `--no-ff` 合并入 `main` 并打附注标签（如 `git tag -a v3.0.2 -m "知微 · Lucid v3.0.2"`）推送至远端；
+2. 推送 `v*` 标签后将自动触发 [`.github/workflows/release.yml`](../.github/workflows/release.yml)（亦支持在 GitHub Actions 网页手动 `workflow_dispatch`）：并发完成 **macOS Apple Silicon (`arm64`) / macOS Intel (`x64`) / Windows `x64` (NSIS) / 浏览器扩展 ZIP / Android 预览与稳定 APK / `SHA256SUMS.txt`** 的全平台编译、校验与 GitHub Releases 自动发布；
+3. 核验 GitHub Actions 全部 Job 变绿及 Releases 页面附件可下载后，同步更新根目录 `README.md` 与 `04`/`05` 台账，并确认本地已切回 `dev` 分支开启下一轮迭代。
 
 ---
 
