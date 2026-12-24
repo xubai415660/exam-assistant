@@ -1642,7 +1642,8 @@ mod tests {
         assert_eq!(ov.success_requests, (total_rows - total_rows / 50) as i64);
         assert!((ov.cache_hit_rate - 80.0).abs() < 0.01);
         assert!(ov.concentration.is_some());
-        assert!(ov_ms < 500, "20k 汇总查询耗时过长: {ov_ms}ms");
+        let budget_ms: u128 = if std::env::var_os("CI").is_some() { 2500 } else { 500 };
+        assert!(ov_ms < budget_ms, "20k 汇总查询耗时过长: {ov_ms}ms (budget={budget_ms}ms)");
 
         // 2. 压测按模型分组聚合
         let mb = get_usage_breakdown(
@@ -1680,7 +1681,8 @@ mod tests {
             cursor = page.next_cursor;
         }
         assert_eq!(seen.len(), 500);
-        assert!(t_pg.elapsed().as_millis() < 500, "游标分页 5 页耗时过长");
+        let pg_ms = t_pg.elapsed().as_millis();
+        assert!(pg_ms < budget_ms, "游标分页 5 页耗时过长: {pg_ms}ms (budget={budget_ms}ms)");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

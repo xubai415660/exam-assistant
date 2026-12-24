@@ -187,10 +187,13 @@ pub fn init_windows(app: &AppHandle, ctrl: &WindowController) {
         (s.hud_protected, s.hud_alpha, appearance_code(&s.theme_mode))
     };
 
+    #[cfg(target_os = "macos")]
     if let Some(main_win) = app.get_webview_window("main") {
-        #[cfg(target_os = "macos")]
         macos_win::configure_main(&main_win, appearance);
     }
+
+    #[cfg(not(target_os = "macos"))]
+    let _ = appearance;
 
     if let Some(hud_win) = app.get_webview_window("hud") {
         #[cfg(target_os = "macos")]

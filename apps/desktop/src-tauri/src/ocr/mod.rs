@@ -1,3 +1,4 @@
+#[cfg(target_os = "macos")]
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::time::Instant;

@@ -83,7 +83,8 @@ pub fn detect_browsers() -> BrowserDetectionResult {
         let default_bid = macos_default_bundle_id().unwrap_or_default();
         let lower_default = default_bid.to_ascii_lowercase();
 
-        let catalog: &[(&str, &str, &str, &str, bool, &str, &str)] = &[
+        type MacBrowserDef = (&'static str, &'static str, &'static str, &'static str, bool, &'static str, &'static str);
+        let catalog: &[MacBrowserDef] = &[
             ("chrome", "Google Chrome", "Google Chrome.app", "com.google.chrome", true, "chrome://extensions", "https://www.google.com/chrome/"),
             ("edge", "Microsoft Edge", "Microsoft Edge.app", "com.microsoft.edgemac", true, "edge://extensions", "https://www.microsoft.com/edge"),
             ("brave", "Brave Browser", "Brave Browser.app", "com.brave.browser", true, "brave://extensions", "https://brave.com/download/"),
@@ -167,7 +168,15 @@ pub fn detect_browsers() -> BrowserDetectionResult {
         let program_files_x86 = std::env::var("ProgramFiles(x86)").unwrap_or_else(|_| r"C:\Program Files (x86)".into());
         let local_app = std::env::var("LOCALAPPDATA").unwrap_or_default();
 
-        let defs: &[(&str, &str, &str, &str, &str, &[&str])] = &[
+        type WinBrowserDef = (
+            &'static str,
+            &'static str,
+            &'static str,
+            &'static str,
+            &'static str,
+            &'static [&'static str],
+        );
+        let defs: &[WinBrowserDef] = &[
             (
                 "chrome",
                 "Google Chrome",
