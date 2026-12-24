@@ -21,7 +21,8 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: resolve(__dirname, "index.html"),
-        hud: resolve(__dirname, "hud.html")
+        hud: resolve(__dirname, "hud.html"),
+        crop: resolve(__dirname, "crop.html")
       }
     }
   }

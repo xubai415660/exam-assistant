@@ -1,5 +1,6 @@
 pub mod banks;
 pub mod models;
+pub mod solve;
 
 use crate::banks::list_banks;
 use crate::db::{Database, DbDiagnostics, DbSelfTestResult};
@@ -33,6 +34,10 @@ pub struct SystemDiagnostics {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HudDisplayPayload {
+    #[serde(default)]
+    pub request_id: Option<u64>,
+    #[serde(default)]
+    pub record_id: Option<String>,
     pub status: String,
     pub answer: String,
     pub qtype: String,
@@ -42,6 +47,8 @@ pub struct HudDisplayPayload {
     pub question: String,
     pub latency_ms: u64,
     pub timestamp: i64,
+    #[serde(default)]
+    pub used_backup: Option<bool>,
 }
 
 #[tauri::command]

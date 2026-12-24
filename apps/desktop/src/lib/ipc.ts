@@ -76,6 +76,8 @@ export interface VaultRoundtripResult {
 }
 
 export interface HudDisplayPayload {
+  requestId?: number | null;
+  recordId?: string | null;
   status: "idle" | "loading" | "done" | "error";
   answer: string;
   qtype: string;
@@ -85,6 +87,7 @@ export interface HudDisplayPayload {
   question: string;
   latencyMs: number;
   timestamp: number;
+  usedBackup?: boolean | null;
 }
 
 export interface BankSummary {
@@ -338,6 +341,176 @@ export interface HealthCheckReport {
   items: HealthCheckItem[];
 }
 
+// M4: 跨屏截屏、监控区、三级识题流水线与识题记录复盘
+export interface LogicalRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface PhysicalRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface MonitorDescriptor {
+  id: string;
+  name: string;
+  isPrimary: boolean;
+  scaleFactor: number;
+  logicalRect: LogicalRect;
+  physicalRect: PhysicalRect;
+}
+
+export interface CaptureRegion {
+  monitorId: string;
+  monitorName: string;
+  scaleFactor: number;
+  logicalRect: LogicalRect;
+  physicalRect: PhysicalRect;
+}
+
+export interface WatchStateSnapshot {
+  enabled: boolean;
+  hasRegion: boolean;
+  region: CaptureRegion | null;
+}
+
+export interface BankHitRecord {
+  pageNumber: number;
+  bankId: string;
+  bankName: string;
+  questionId?: number | null;
+  reordered: boolean;
+  qtype: string;
+  answerDisplay: string;
+  multiToken: string;
+  singleAnswerOnly: string;
+  qaAnswer: string;
+  explanation: string;
+  prompt: string;
+  options: string[];
+}
+
+export interface SolveRequestLogBrief {
+  id: string;
+  createdAt: number;
+  providerId: string;
+  providerName: string;
+  modelId: string;
+  reasoningEffort: string;
+  isBackup: boolean;
+  statusCode: number | null;
+  status: string;
+  uncachedInputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  usageSource: string;
+  costUsd: number | null;
+  costCny: number | null;
+  ttftMs: number | null;
+  reasoningMs: number | null;
+  totalMs: number;
+  tokensPerSec: number | null;
+  errorMessage: string;
+}
+
+export interface SolveRecordSummary {
+  id: string;
+  createdAt: number;
+  triggerSource: string;
+  layout: "single" | "multi" | string;
+  resultSource: "bank" | "model" | "hybrid" | "error" | string;
+  status: "done" | "error" | "cancelled" | string;
+  screenshotPath: string | null;
+  thumbPath: string | null;
+  qtype: string;
+  questionText: string;
+  options: string[];
+  answer: string;
+  reason: string;
+  bankHits: BankHitRecord[];
+  displayModel: string;
+  usedBackup: boolean;
+  totalDurationMs: number;
+  isFavorite: boolean;
+  isWrong: boolean;
+  masteryStatus: "unreviewed" | "reviewing" | "mastered" | string;
+  userNote: string;
+  totalTokens: number;
+  costUsd: number | null;
+  costCny: number | null;
+}
+
+export interface SolveRecordDetail extends SolveRecordSummary {
+  ocrText: string;
+  rawOutput: string;
+  imageDhash: string | null;
+  screenshotDataUrl: string | null;
+  thumbDataUrl: string | null;
+  requestLogs: SolveRequestLogBrief[];
+}
+
+export interface HistoryFilter {
+  keyword?: string;
+  resultSource?: string;
+  qtype?: string;
+  timeRange?: "all" | "today" | "7d" | "30d";
+  favoriteOnly?: boolean;
+  wrongOnly?: boolean;
+  masteryStatus?: string;
+}
+
+export interface HistoryPageResult {
+  items: SolveRecordSummary[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface ReviewPatch {
+  isFavorite?: boolean;
+  isWrong?: boolean;
+  masteryStatus?: "unreviewed" | "reviewing" | "mastered";
+  userNote?: string;
+}
+
+export interface SolveStatusEvent {
+  requestId: number;
+  stage: string;
+  message: string;
+  triggerSource: string;
+  model: string;
+  isBackup: boolean;
+}
+
+export interface SolveChunkEvent {
+  requestId: number;
+  phase: "thinking" | "content" | "failover" | "done" | string;
+  delta: string;
+  accumulated: string;
+  isBackup: boolean;
+  model: string;
+}
+
+export interface SolveDoneEvent {
+  requestId: number;
+  record: SolveRecordSummary;
+  hudPayload: HudDisplayPayload;
+}
+
+export interface SolveErrorEvent {
+  requestId: number;
+  error: string;
+  recordId: string | null;
+}
+
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
@@ -408,10 +581,76 @@ export const ipc = {
   runHealthCheck: (testModels = true) =>
     invoke<HealthCheckReport>("health_run_check", { testModels }),
 
+  // M4: 截屏、框选、三级识题流水线、监控区与历史复盘
+  listMonitors: () => invoke<MonitorDescriptor[]>("capture_list_monitors"),
+  openCropOverlay: (purpose: "solve" | "watch_region" = "solve", forceModel = false) =>
+    invoke<number>("crop_open_overlay", { purpose, forceModel }),
+  cancelCropOverlay: () => invoke<void>("crop_cancel"),
+  triggerSolve: (
+    mode: "crop" | "region" | "quick" | "fullscreen" | "sample",
+    options?: { region?: CaptureRegion | null; forceModel?: boolean; sampleText?: string | null }
+  ) =>
+    invoke<number>("solve_trigger", {
+      mode,
+      region: options?.region ?? null,
+      forceModel: options?.forceModel ?? false,
+      sampleText: options?.sampleText ?? null
+    }),
+  cancelSolve: (requestId?: number) =>
+    invoke<boolean>("solve_cancel", { requestId: requestId ?? null }),
+  retrySolve: (
+    recordId: string,
+    overrides?: {
+      providerIdOverride?: string | null;
+      modelIdOverride?: string | null;
+      effortOverride?: string | null;
+      forceModel?: boolean;
+    }
+  ) =>
+    invoke<number>("solve_retry", {
+      recordId,
+      providerIdOverride: overrides?.providerIdOverride ?? null,
+      modelIdOverride: overrides?.modelIdOverride ?? null,
+      effortOverride: overrides?.effortOverride ?? null,
+      forceModel: overrides?.forceModel ?? true
+    }),
+  getWatchState: () => invoke<WatchStateSnapshot>("watch_get_state"),
+  setWatchRegion: (region: CaptureRegion | null) =>
+    invoke<WatchStateSnapshot>("watch_set_region", { region }),
+  setWatchEnabled: (enabled: boolean) =>
+    invoke<WatchStateSnapshot>("watch_set_enabled", { enabled }),
+  listHistory: (filter?: HistoryFilter, page = 0, pageSize = 30) =>
+    invoke<HistoryPageResult>("history_list", {
+      filter: filter ?? {},
+      page,
+      pageSize
+    }),
+  getHistoryDetail: (id: string) => invoke<SolveRecordDetail>("history_get_detail", { id }),
+  readHistoryImage: (relPath: string) => invoke<string>("history_read_image", { relPath }),
+  updateHistoryReview: (id: string, patch: ReviewPatch) =>
+    invoke<SolveRecordSummary>("history_update_review", { id, patch }),
+  deleteHistoryRecord: (id: string) => invoke<void>("history_delete", { id }),
+  cleanupOldCaptures: (olderThanDays: number) =>
+    invoke<number>("history_cleanup_captures", { olderThanDays }),
+  exportHistory: (filter: HistoryFilter, format: "md" | "json" | "csv", outputPath: string) =>
+    invoke<number>("history_export", { filter, format, outputPath }),
+
   onHudState: (cb: (snap: HudStateSnapshot) => void): Promise<UnlistenFn> =>
     listen<HudStateSnapshot>("lucid:hud-state", (e) => cb(e.payload)),
   onHudPayload: (cb: (payload: HudDisplayPayload) => void): Promise<UnlistenFn> =>
     listen<HudDisplayPayload>("lucid:hud-payload", (e) => cb(e.payload)),
+  onHudToggleDetails: (cb: () => void): Promise<UnlistenFn> =>
+    listen("lucid:hud-toggle-details", () => cb()),
   onThemeChanged: (cb: (mode: ThemeMode) => void): Promise<UnlistenFn> =>
-    listen<ThemeMode>("lucid:theme-changed", (e) => cb(e.payload))
+    listen<ThemeMode>("lucid:theme-changed", (e) => cb(e.payload)),
+  onSolveStatus: (cb: (ev: SolveStatusEvent) => void): Promise<UnlistenFn> =>
+    listen<SolveStatusEvent>("solve:status", (e) => cb(e.payload)),
+  onSolveChunk: (cb: (ev: SolveChunkEvent) => void): Promise<UnlistenFn> =>
+    listen<SolveChunkEvent>("solve:chunk", (e) => cb(e.payload)),
+  onSolveDone: (cb: (ev: SolveDoneEvent) => void): Promise<UnlistenFn> =>
+    listen<SolveDoneEvent>("solve:done", (e) => cb(e.payload)),
+  onSolveError: (cb: (ev: SolveErrorEvent) => void): Promise<UnlistenFn> =>
+    listen<SolveErrorEvent>("solve:error", (e) => cb(e.payload)),
+  onWatchState: (cb: (snap: WatchStateSnapshot) => void): Promise<UnlistenFn> =>
+    listen<WatchStateSnapshot>("watch:state", (e) => cb(e.payload))
 };
