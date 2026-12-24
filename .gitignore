@@ -4,6 +4,7 @@ apps/desktop/dist/
 apps/desktop/src-tauri/target/
 apps/desktop/src-tauri/resources/
 legacy/anti-record-receiver/.build/
+.venv/
 __pycache__/
 *.pyc
 .env
