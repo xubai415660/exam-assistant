@@ -148,7 +148,10 @@ pub fn detect_browsers() -> BrowserDetectionResult {
 
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let default_prog = std::process::Command::new("reg")
+            .creation_flags(CREATE_NO_WINDOW)
             .args([
                 "query",
                 r"HKCU\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice",
@@ -248,7 +251,7 @@ pub fn detect_browsers() -> BrowserDetectionResult {
             }
         }
 
-        browsers.sort_by(|a, b| b.is_default.cmp(&a.is_default));
+        browsers.sort_by_key(|a| std::cmp::Reverse(a.is_default));
         let recommended_browser_id = browsers.first().map(|b| b.id.clone());
 
         BrowserDetectionResult {
@@ -376,8 +379,14 @@ pub fn copy_text_to_clipboard(text: &str) -> bool {
     #[cfg(target_os = "windows")]
     {
         use std::io::Write;
+        use std::os::windows::process::CommandExt;
         use std::process::{Command, Stdio};
-        if let Ok(mut child) = Command::new("clip").stdin(Stdio::piped()).spawn() {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        if let Ok(mut child) = Command::new("clip")
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::piped())
+            .spawn()
+        {
             if let Some(mut stdin) = child.stdin.take() {
                 let _ = stdin.write_all(text.as_bytes());
             }

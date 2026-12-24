@@ -1,0 +1,329 @@
+name: Release Multi-Platform
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "目标发布标签（如 v3.0.2；留空则自动读取 package.json 版本）"
+        required: false
+        default: ""
+        type: string
+      prerelease:
+        description: "设为 Pre-release（取消勾选则发布为正式 Latest 绿标）"
+        required: false
+        default: false
+        type: boolean
+      include_android_preview:
+        description: "使用云端 Android Build Tools 重打包新版液态玻璃预览 APK"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  meta:
+    name: 解析版本与发版参数
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
+      checkout_ref: ${{ steps.resolve.outputs.checkout_ref }}
+      prerelease: ${{ steps.resolve.outputs.prerelease }}
+      include_android_preview: ${{ steps.resolve.outputs.include_android_preview }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: 解析 Tag 与发布选项
+        id: resolve
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            CHECKOUT_REF="${GITHUB_REF}"
+            if [[ "$TAG" == *-* ]]; then
+              PRERELEASE="true"
+            else
+              PRERELEASE="false"
+            fi
+            INCLUDE_ANDROID_PREVIEW="true"
+          else
+            INPUT_TAG="${{ inputs.tag }}"
+            if [ -n "$INPUT_TAG" ]; then
+              TAG="$INPUT_TAG"
+              if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+                CHECKOUT_REF="refs/tags/${TAG}"
+              else
+                CHECKOUT_REF="${GITHUB_REF}"
+              fi
+            else
+              PKG_VER=$(node -p "require('./package.json').version")
+              TAG="v${PKG_VER}"
+              CHECKOUT_REF="${GITHUB_REF}"
+            fi
+            PRERELEASE="${{ inputs.prerelease }}"
+            INCLUDE_ANDROID_PREVIEW="${{ inputs.include_android_preview }}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "checkout_ref=${CHECKOUT_REF}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "include_android_preview=${INCLUDE_ANDROID_PREVIEW}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release: tag=${TAG}, version=${VERSION}, ref=${CHECKOUT_REF}, prerelease=${PRERELEASE}, android_preview=${INCLUDE_ANDROID_PREVIEW}"
+
+  build-macos-arm64:
+    name: 构建 macOS Apple Silicon (arm64)
+    needs: meta
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.checkout_ref }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+          components: clippy
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+      - name: 安装依赖与全量门禁
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm test:all
+          pnpm sync:assets
+          node scripts/pack-extension.mjs --dry-run
+          pnpm check:desktop
+          cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
+          cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+      - name: 打包 macOS arm64 DMG
+        run: |
+          pnpm --filter @lucid/desktop tauri build --target aarch64-apple-darwin --bundles dmg
+          mkdir -p dist-release
+          DMG_PATH=$(find apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg -maxdepth 1 -name "*.dmg" | head -n 1)
+          test -n "$DMG_PATH"
+          cp -f "$DMG_PATH" "dist-release/Lucid-${{ needs.meta.outputs.version }}-macos-arm64.dmg"
+          ls -lh dist-release/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asset-macos-arm64
+          path: dist-release/Lucid-${{ needs.meta.outputs.version }}-macos-arm64.dmg
+          if-no-files-found: error
+
+  build-macos-x64:
+    name: 构建 macOS Intel (x64)
+    needs: meta
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.checkout_ref }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+      - name: 安装依赖、同步资源并交叉打包 macOS x64 DMG
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm sync:assets
+          pnpm --filter @lucid/desktop tauri build --target x86_64-apple-darwin --bundles dmg
+          mkdir -p dist-release
+          DMG_PATH=$(find apps/desktop/src-tauri/target/x86_64-apple-darwin/release/bundle/dmg -maxdepth 1 -name "*.dmg" | head -n 1)
+          test -n "$DMG_PATH"
+          cp -f "$DMG_PATH" "dist-release/Lucid-${{ needs.meta.outputs.version }}-macos-x64.dmg"
+          ls -lh dist-release/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asset-macos-x64
+          path: dist-release/Lucid-${{ needs.meta.outputs.version }}-macos-x64.dmg
+          if-no-files-found: error
+
+  build-windows-x64:
+    name: 构建 Windows x64 (NSIS Setup)
+    needs: meta
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.checkout_ref }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+      - name: 安装依赖与 Windows 门禁检查
+        shell: pwsh
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm test:all
+          pnpm sync:assets
+          pnpm check:desktop
+          cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
+          cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+      - name: 打包 Windows x64 NSIS 安装包
+        shell: pwsh
+        run: |
+          pnpm --filter @lucid/desktop tauri build --bundles nsis
+          New-Item -ItemType Directory -Force -Path dist-release | Out-Null
+          $exe = Get-ChildItem -Path "apps/desktop/src-tauri/target/release/bundle/nsis" -Filter "*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "未找到 NSIS .exe 安装产物" }
+          $target = "dist-release/Lucid-${{ needs.meta.outputs.version }}-windows-x64-setup.exe"
+          Copy-Item -Force $exe.FullName $target
+          Get-Item $target | Format-List Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asset-windows-x64
+          path: dist-release/Lucid-${{ needs.meta.outputs.version }}-windows-x64-setup.exe
+          if-no-files-found: error
+
+  build-extension-and-android:
+    name: 构建浏览器扩展与 Android APK
+    needs: meta
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.checkout_ref }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: 安装依赖、打包扩展 ZIP 并校验
+        shell: bash
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm test:all
+          mkdir -p dist-release
+          EXT_ZIP="dist-release/Lucid-${{ needs.meta.outputs.version }}-chrome-extension.zip"
+          node scripts/pack-extension.mjs --output "$EXT_ZIP"
+          unzip -l "$EXT_ZIP" | grep -q "manifest.json"
+          unzip -l "$EXT_ZIP" | grep -q "desktop-bridge.js"
+          if unzip -l "$EXT_ZIP" | grep -E "(\.DS_Store|__MACOSX)"; then
+            echo "ERROR: ZIP 包含隐藏垃圾文件"
+            exit 1
+          fi
+      - name: 准备稳定版 v2.5 APK 与新版液态玻璃预览 APK
+        shell: bash
+        run: |
+          cp -f releases/exam-assistant-v2.5-android-debug.apk dist-release/exam-assistant-v2.5-android-debug.apk
+          if [ "${{ needs.meta.outputs.include_android_preview }}" = "true" ]; then
+            node scripts/repack-android-apk.mjs --output "dist-release/Lucid-${{ needs.meta.outputs.version }}-android-preview-debug.apk"
+          fi
+          ls -lh dist-release/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asset-extension-and-android
+          path: dist-release/*
+          if-no-files-found: error
+
+  publish-release:
+    name: 校验并发布 GitHub Release
+    needs:
+      - meta
+      - build-macos-arm64
+      - build-macos-x64
+      - build-windows-x64
+      - build-extension-and-android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.checkout_ref }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: 生成 SHA256SUMS.txt 与结构化中文 Release Notes
+        shell: bash
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+          VERSION: ${{ needs.meta.outputs.version }}
+          PRERELEASE: ${{ needs.meta.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          rm -f SHA256SUMS.txt release-assets/SHA256SUMS.txt
+          (
+            cd release-assets
+            LC_ALL=C ls -1 | while IFS= read -r f; do
+              sha256sum "$f"
+            done
+          ) > SHA256SUMS.txt
+          mv SHA256SUMS.txt release-assets/SHA256SUMS.txt
+          (cd release-assets && sha256sum -c SHA256SUMS.txt)
+          node scripts/generate-release-notes.mjs \
+            --tag "$TAG" \
+            --version "$VERSION" \
+            --assets-dir release-assets \
+            --output RELEASE_NOTES.md
+          cat RELEASE_NOTES.md
+      - name: 创建或更新 GitHub Release 并上传全平台产物
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          PRERELEASE: ${{ needs.meta.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          TITLE="知微 · Lucid ${TAG}"
+          if [ "$PRERELEASE" = "true" ]; then
+            TITLE="知微 · Lucid ${TAG} (Pre-release)"
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release ${TAG} 已存在，更新说明并覆盖上传产物..."
+            if [ "$PRERELEASE" = "true" ]; then
+              gh release edit "$TAG" --title "$TITLE" --notes-file RELEASE_NOTES.md --prerelease
+            else
+              gh release edit "$TAG" --title "$TITLE" --notes-file RELEASE_NOTES.md --prerelease=false --latest
+            fi
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            if [ "$PRERELEASE" = "true" ]; then
+              gh release create "$TAG" release-assets/* \
+                --title "$TITLE" \
+                --notes-file RELEASE_NOTES.md \
+                --prerelease
+            else
+              gh release create "$TAG" release-assets/* \
+                --title "$TITLE" \
+                --notes-file RELEASE_NOTES.md \
+                --latest
+            fi
+          fi
+          gh release view "$TAG" --json url,tagName,isPrerelease,assets --jq '{url, tagName, isPrerelease, assets: [.assets[] | {name, size}]}'

@@ -1,6 +1,6 @@
 [package]
 name = "lucid-desktop"
-version = "3.0.1"
+version = "3.0.2"
 description = "知微 · Lucid Desktop - 跨平台智能识题、本地题库与 Token 观测桌面工作台"
 authors = ["Lucid"]
 edition = "2021"

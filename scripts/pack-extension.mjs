@@ -10,7 +10,10 @@ const repoRoot = path.resolve(__dirname, "..");
 const extDir = path.join(repoRoot, "apps", "extension");
 const manifestPath = path.join(extDir, "manifest.json");
 const releasesDir = path.join(repoRoot, "releases");
-const isDryRun = process.argv.includes("--dry-run");
+const args = process.argv.slice(2);
+const isDryRun = args.includes("--dry-run");
+const outIdx = args.indexOf("--output");
+const customOutArg = outIdx >= 0 && args[outIdx + 1] ? args[outIdx + 1] : "";
 
 if (!fs.existsSync(manifestPath)) {
   console.error(`[pack:extension] 未找到 manifest.json: ${manifestPath}`);
@@ -19,14 +22,16 @@ if (!fs.existsSync(manifestPath)) {
 
 const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
 const version = String(manifest.version || "0.0.0").trim();
-const outZip = path.join(releasesDir, `chrome-extension-v${version}.zip`);
+const outZip = customOutArg
+  ? path.resolve(repoRoot, customOutArg)
+  : path.join(releasesDir, `chrome-extension-v${version}.zip`);
 
 if (isDryRun) {
   console.log(`[pack:extension] dry-run 校验通过: ${path.relative(repoRoot, extDir)} -> ${path.relative(repoRoot, outZip)} (v${version})`);
   process.exit(0);
 }
 
-fs.mkdirSync(releasesDir, { recursive: true });
+fs.mkdirSync(path.dirname(outZip), { recursive: true });
 fs.rmSync(outZip, { force: true });
 
 if (process.platform === "win32") {
