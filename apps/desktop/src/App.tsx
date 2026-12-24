@@ -1,11 +1,13 @@
 import {
   Activity,
   AlertTriangle,
+  ArrowLeftRight,
   BarChart3,
   BookOpen,
   ChevronDown,
   Cpu,
   Crosshair,
+  ExternalLink,
   Eye,
   EyeOff,
   History,
@@ -29,6 +31,9 @@ import {
   isTauriRuntime,
   type ActiveRouteConfig,
   type BankSummary,
+  type BridgeHandshakeEvent,
+  type BridgeStatusSnapshot,
+  type BrowserDetectionResult,
   type HealthCheckReport,
   type ProviderItem,
   type ReasoningEffort,
@@ -41,13 +46,14 @@ import {
 } from "./lib/ipc";
 import { applyDocumentTheme, watchSystemTheme } from "./lib/theme";
 import { BanksPage } from "./features/banks/BanksPage";
+import { ConnectPage } from "./features/connect/ConnectPage";
 import { HistoryPage } from "./features/history/HistoryPage";
 import { ModelsPage } from "./features/models/ModelsPage";
 import { EFFORT_OPTIONS, effortLabel } from "./features/models/helpers";
 import { UsagePage } from "./features/usage/UsagePage";
 import { WorkspacePage, type LiveSolveViewState } from "./features/workspace/WorkspacePage";
 
-type NavKey = "workspace" | "history" | "banks" | "models" | "usage" | "settings";
+type NavKey = "workspace" | "history" | "banks" | "models" | "usage" | "connect" | "settings";
 
 const NAV_ITEMS: Array<{ key: NavKey; label: string; badge?: string; icon: typeof Zap }> = [
   { key: "workspace", label: "识题工作台", icon: Zap },
@@ -55,6 +61,7 @@ const NAV_ITEMS: Array<{ key: NavKey; label: string; badge?: string; icon: typeo
   { key: "banks", label: "题库中心", icon: BookOpen },
   { key: "models", label: "模型与路由", icon: Cpu },
   { key: "usage", label: "用量统计", icon: BarChart3 },
+  { key: "connect", label: "多端协同", icon: ArrowLeftRight },
   { key: "settings", label: "设置与生态", icon: Settings }
 ];
 
@@ -80,8 +87,13 @@ export default function App() {
   const [bankMenuOpen, setBankMenuOpen] = useState(false);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [healthMenuOpen, setHealthMenuOpen] = useState(false);
+  const [connectMenuOpen, setConnectMenuOpen] = useState(false);
   const [healthReport, setHealthReport] = useState<HealthCheckReport | null>(null);
   const [healthBusy, setHealthBusy] = useState(false);
+  const [bridgeStatus, setBridgeStatus] = useState<BridgeStatusSnapshot | null>(null);
+  const [browsers, setBrowsers] = useState<BrowserDetectionResult | null>(null);
+  const [latestHandshake, setLatestHandshake] = useState<BridgeHandshakeEvent | null>(null);
+  const [installModalOpen, setInstallModalOpen] = useState(false);
 
   const isMac = useMemo(
     () => (diag?.os ?? (navigator.platform.toLowerCase().includes("mac") ? "macos" : "windows")) === "macos",
@@ -110,17 +122,34 @@ export default function App() {
     }
   };
 
+  const refreshBridge = async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const [status, detected] = await Promise.all([
+        ipc.getBridgeStatus(),
+        ipc.detectBrowsers()
+      ]);
+      setBridgeStatus(status);
+      setBrowsers(detected);
+    } catch {
+      // ignore during preview
+    }
+  };
+
   const refreshDiagnostics = async () => {
     if (!isTauriRuntime()) return;
     try {
-      const [next, bankList, providerList, routeCfg, watchSnap, historyPage] = await Promise.all([
-        ipc.getDiagnostics(),
-        ipc.listBanks(),
-        ipc.listProviders(),
-        ipc.getActiveRoute(),
-        ipc.getWatchState(),
-        ipc.listHistory({}, 0, 12)
-      ]);
+      const [next, bankList, providerList, routeCfg, watchSnap, historyPage, bridgeSnap, browserRes] =
+        await Promise.all([
+          ipc.getDiagnostics(),
+          ipc.listBanks(),
+          ipc.listProviders(),
+          ipc.getActiveRoute(),
+          ipc.getWatchState(),
+          ipc.listHistory({}, 0, 12),
+          ipc.getBridgeStatus(),
+          ipc.detectBrowsers()
+        ]);
       setDiag(next);
       setBanks(bankList);
       setProviders(providerList);
@@ -128,6 +157,8 @@ export default function App() {
       setWatchState(watchSnap);
       setRecentRecords(historyPage.items);
       setTotalHistoryCount(historyPage.total);
+      setBridgeStatus(bridgeSnap);
+      setBrowsers(browserRes);
       setHistoryRefreshSignal((v) => v + 1);
       setDiagError("");
       const savedTheme = next.hud.themeMode || "system";
@@ -337,6 +368,13 @@ export default function App() {
         void refreshRecentHistory();
       })
     );
+    bind(ipc.onBridgeStatusChanged((snap) => setBridgeStatus(snap)));
+    bind(
+      ipc.onBridgeHandshakeDone((ev) => {
+        setLatestHandshake(ev);
+        void refreshBridge();
+      })
+    );
 
     return () => {
       stopWatch();
@@ -395,10 +433,11 @@ export default function App() {
     return items.sort((a, b) => Number(b.hasKey) - Number(a.hasKey));
   }, [providers]);
 
-  const openTopMenu = (which: "bank" | "model" | "health") => {
+  const openTopMenu = (which: "bank" | "model" | "health" | "connect") => {
     setBankMenuOpen(which === "bank" ? (v) => !v : false);
     setModelMenuOpen(which === "model" ? (v) => !v : false);
     setHealthMenuOpen(which === "health" ? (v) => !v : false);
+    setConnectMenuOpen(which === "connect" ? (v) => !v : false);
   };
 
   const handleQuickToggleBank = async (bank: BankSummary) => {
@@ -446,7 +485,7 @@ export default function App() {
                 color: "var(--accent-primary)"
               }}
             >
-              M5 Desktop
+              M6-A Desktop
             </span>
           </div>
         </div>
@@ -672,6 +711,117 @@ export default function App() {
                       </button>
                     );
                   })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 全局多端协同微胶囊（18766 扩展桥接状态） */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => openTopMenu("connect")}
+              className="flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-medium transition-colors"
+              style={{
+                background:
+                  (bridgeStatus?.onlineCount ?? 0) > 0
+                    ? "var(--semantic-success-soft)"
+                    : "var(--bg-surface-elevated)",
+                borderColor: "var(--border-subtle)",
+                color:
+                  (bridgeStatus?.onlineCount ?? 0) > 0
+                    ? "var(--semantic-success)"
+                    : "var(--text-secondary)"
+              }}
+              title="浏览器插件协同状态（127.0.0.1:18766）"
+            >
+              <ArrowLeftRight size={11.5} />
+              <span className="hidden lg:inline">
+                {(bridgeStatus?.onlineCount ?? 0) > 0
+                  ? `插件已同步 (${bridgeStatus?.onlineCount})`
+                  : "插件未连"}
+              </span>
+              <ChevronDown size={10.5} />
+            </button>
+
+            {connectMenuOpen && (
+              <div
+                className="glass-hud absolute right-0 top-[34px] z-40 w-[290px] rounded-xl p-3"
+                style={{ background: "var(--bg-surface)" }}
+              >
+                <div
+                  className="flex items-center justify-between border-b pb-2 text-[11.5px] font-semibold"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <span>浏览器插件协同 (18766)</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConnectMenuOpen(false);
+                      setNav("connect");
+                    }}
+                    style={{ color: "var(--accent-primary)" }}
+                  >
+                    多端协同 ↗
+                  </button>
+                </div>
+
+                <div className="mt-2 space-y-1.5 text-[11.5px]">
+                  <div className="flex items-center justify-between">
+                    <span style={{ color: "var(--text-muted)" }}>桥接服务</span>
+                    <span
+                      className="font-mono-num font-medium"
+                      style={{
+                        color: bridgeStatus?.running
+                          ? "var(--semantic-success)"
+                          : "var(--semantic-danger)"
+                      }}
+                    >
+                      {bridgeStatus?.running ? "127.0.0.1:18766 正常" : "未启动"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span style={{ color: "var(--text-muted)" }}>在线扩展 / 模式</span>
+                    <span className="font-mono-num font-medium">
+                      {bridgeStatus?.onlineCount ?? 0} 个 ·{" "}
+                      {bridgeStatus?.syncMode === "full_offline" ? "完整离线" : "桌面代理"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span style={{ color: "var(--text-muted)" }}>配置版本</span>
+                    <span className="font-mono-num">v{bridgeStatus?.configVersion ?? 1}</span>
+                  </div>
+                </div>
+
+                <div className="mt-3 flex items-center gap-1.5">
+                  {(bridgeStatus?.onlineCount ?? 0) > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void ipc.syncBridgeNow().then(setBridgeStatus);
+                        setConnectMenuOpen(false);
+                      }}
+                      className="flex flex-1 items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-[11.5px] font-semibold text-white"
+                      style={{ background: "var(--accent-primary)" }}
+                    >
+                      <RefreshCw size={11.5} />
+                      <span>立即同步</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConnectMenuOpen(false);
+                        setNav("connect");
+                        setInstallModalOpen(true);
+                      }}
+                      className="flex flex-1 items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-[11.5px] font-semibold text-white"
+                      style={{ background: "var(--accent-primary)" }}
+                    >
+                      <ExternalLink size={11.5} />
+                      <span>一键安装插件 ↗</span>
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -933,7 +1083,9 @@ export default function App() {
                   ? `${banks.length}`
                   : key === "history"
                     ? `${totalHistoryCount}`
-                    : badge;
+                    : key === "connect" && (bridgeStatus?.onlineCount ?? 0) > 0
+                      ? `${bridgeStatus?.onlineCount}在线`
+                      : badge;
               return (
                 <button
                   key={key}
@@ -1074,6 +1226,19 @@ export default function App() {
             />
           )}
 
+          {nav === "connect" && (
+            <ConnectPage
+              bridgeStatus={bridgeStatus}
+              browsers={browsers}
+              activeRoute={activeRoute}
+              enabledBanksCount={enabledBanksCount}
+              latestHandshake={latestHandshake}
+              installModalOpen={installModalOpen}
+              onSetInstallModalOpen={setInstallModalOpen}
+              onRefreshBridge={refreshBridge}
+            />
+          )}
+
           {nav === "settings" && (
             <div className="mx-auto flex max-w-[820px] flex-col gap-4">
               <div className="codex-card flex flex-col gap-2.5 p-6">
@@ -1084,16 +1249,16 @@ export default function App() {
                   </h2>
                 </div>
                 <p className="text-[13px] leading-relaxed" style={{ color: "var(--text-secondary)" }}>
-                  M1–M4 阶段已完成底座、本地题库中心、模型路由与流式容灾、三级识题流水线、防录屏 HUD 闭环与识题记录复盘中心。后续模块按{" "}
+                  M1–M6-A 阶段已完成底座、本地题库中心、模型路由与流式容灾、三级识题流水线、防录屏 HUD 闭环、CC Switch 用量面板及浏览器插件 18766 安全配置桥接。后续模块按{" "}
                   <code className="font-mono-num">prompt/03-Tech-开发文档.md</code> 继续点亮：
                 </p>
                 <div className="mt-1 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <RoadmapPill stage="M5" title="CC Switch 用量面板" desc="四联 KPI、缓存占比条、热力图高峰轴与万级日志虚拟表" />
-                  <RoadmapPill stage="M6" title="多端协同中心" desc="浏览器插件 18766 桥接同步与免终端安卓 18765 扫码推送" />
+                  <RoadmapPill stage="M6-B" title="免终端安卓 18765 推送" desc="局域网网卡识别、APK 直下、扫码配对、Cloudflare 隧道与小米推送" />
+                  <RoadmapPill stage="M7" title="数据备份与打磨发布" desc="全量加密导出/迁移、自动体检完善与双端安装包发布" />
                 </div>
                 <div className="mt-2 flex items-center gap-2 text-[12px]" style={{ color: "var(--text-muted)" }}>
                   <Activity size={13} />
-                  <span>当前已就绪：Stealth HUD · 跨屏框选 · 三级识题 · 本地题库 · 主备容灾</span>
+                  <span>当前已就绪：Stealth HUD · 跨屏框选 · 三级识题 · 本地题库 · 主备容灾 · 用量热力图 · 18766 插件协同</span>
                 </div>
               </div>
             </div>

@@ -705,6 +705,78 @@ export interface RecalculateCostResult {
   elapsedMs: number;
 }
 
+// === M6-A: 浏览器插件 18766 安全桥接与一键安装 ===
+
+export type BridgeSyncMode = "desktop_proxy" | "full_offline";
+
+export interface DetectedBrowser {
+  id: string;
+  name: string;
+  appPath: string;
+  isChromium: boolean;
+  isDefault: boolean;
+  extensionsUrl: string;
+  downloadUrl: string;
+}
+
+export interface BrowserDetectionResult {
+  defaultBrowserId: string;
+  defaultBrowserName: string;
+  defaultIsChromium: boolean;
+  recommendedBrowserId: string | null;
+  browsers: DetectedBrowser[];
+}
+
+export interface InstallLaunchResult {
+  ok: boolean;
+  mode: string;
+  browserId: string;
+  browserName: string;
+  installDir: string;
+  clipboardCopied: boolean;
+  openedUrl: string;
+  guideUrl: string;
+  extensionsUrl: string;
+  pairNonce: string;
+  note: string;
+}
+
+export interface PairedClientItem {
+  id: string;
+  clientType: string;
+  name: string;
+  clientIdentifier: string;
+  syncMode: BridgeSyncMode | string;
+  lastConfigVersion: number;
+  lastSeenAt: number | null;
+  createdAt: number;
+  online: boolean;
+}
+
+export interface BridgeStatusSnapshot {
+  running: boolean;
+  port: number;
+  bindError: string | null;
+  syncMode: BridgeSyncMode | string;
+  autoSync: boolean;
+  forwardHud: boolean;
+  configVersion: number;
+  onlineCount: number;
+  pairedClients: PairedClientItem[];
+  installDir: string;
+  activePairNonce: string;
+}
+
+export interface BridgeHandshakeEvent {
+  clientId: string;
+  browserName: string;
+  extensionId: string;
+  syncMode: BridgeSyncMode | string;
+  configVersion: number;
+  primaryModel: string;
+  enabledBankCount: number;
+}
+
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
@@ -851,6 +923,28 @@ export const ipc = {
   exportUsageReport: (query: UsageQuery | undefined, format: "csv" | "json", outputPath: string) =>
     invoke<number>("usage_export_report", { query: query ?? {}, format, outputPath }),
 
+  // M6-A: 浏览器插件探测、一键安装与 18766 安全配置桥接
+  detectBrowsers: () => invoke<BrowserDetectionResult>("extension_detect_browsers"),
+  getBridgeStatus: () => invoke<BridgeStatusSnapshot>("extension_get_status"),
+  syncBridgeNow: () => invoke<BridgeStatusSnapshot>("extension_sync_now"),
+  setBridgeSyncMode: (mode: BridgeSyncMode) =>
+    invoke<BridgeStatusSnapshot>("extension_set_sync_mode", { mode }),
+  setBridgeOptions: (options: { autoSync?: boolean; forwardHud?: boolean }) =>
+    invoke<BridgeStatusSnapshot>("extension_set_options", {
+      autoSync: options.autoSync ?? null,
+      forwardHud: options.forwardHud ?? null
+    }),
+  revokeBridgeClient: (id: string) =>
+    invoke<BridgeStatusSnapshot>("extension_revoke_client", { id }),
+  issueBridgePairNonce: (copyToClipboard = false) =>
+    invoke<string>("extension_issue_pair_nonce", { copyToClipboard }),
+  openExtensionInstallDir: () => invoke<string>("extension_open_install_dir"),
+  restartBridge: () => invoke<BridgeStatusSnapshot>("extension_restart_bridge"),
+  launchExtensionInstall: (browserId?: string | null) =>
+    invoke<InstallLaunchResult>("extension_install_launch", {
+      browserId: browserId ?? null
+    }),
+
   onHudState: (cb: (snap: HudStateSnapshot) => void): Promise<UnlistenFn> =>
     listen<HudStateSnapshot>("lucid:hud-state", (e) => cb(e.payload)),
   onHudPayload: (cb: (payload: HudDisplayPayload) => void): Promise<UnlistenFn> =>
@@ -868,5 +962,9 @@ export const ipc = {
   onSolveError: (cb: (ev: SolveErrorEvent) => void): Promise<UnlistenFn> =>
     listen<SolveErrorEvent>("solve:error", (e) => cb(e.payload)),
   onWatchState: (cb: (snap: WatchStateSnapshot) => void): Promise<UnlistenFn> =>
-    listen<WatchStateSnapshot>("watch:state", (e) => cb(e.payload))
+    listen<WatchStateSnapshot>("watch:state", (e) => cb(e.payload)),
+  onBridgeStatusChanged: (cb: (snap: BridgeStatusSnapshot) => void): Promise<UnlistenFn> =>
+    listen<BridgeStatusSnapshot>("bridge:status_changed", (e) => cb(e.payload)),
+  onBridgeHandshakeDone: (cb: (ev: BridgeHandshakeEvent) => void): Promise<UnlistenFn> =>
+    listen<BridgeHandshakeEvent>("bridge:handshake_done", (e) => cb(e.payload))
 };

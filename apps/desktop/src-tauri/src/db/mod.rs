@@ -243,6 +243,20 @@ CREATE TABLE IF NOT EXISTS app_settings (
     value_json  TEXT NOT NULL,
     updated_at  INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS paired_clients (
+    id                  TEXT PRIMARY KEY,
+    client_type         TEXT NOT NULL,
+    name                TEXT NOT NULL,
+    client_identifier   TEXT DEFAULT '',
+    token_hash          TEXT NOT NULL,
+    sync_mode           TEXT DEFAULT 'desktop_proxy',
+    last_config_version INTEGER NOT NULL DEFAULT 0,
+    last_seen_at        INTEGER,
+    created_at          INTEGER NOT NULL,
+    revoked_at          INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_paired_clients_type ON paired_clients(client_type, revoked_at);
 "#;
 
 impl Database {
@@ -356,6 +370,24 @@ impl Database {
             params![default_route_json, now],
         )
         .map_err(|e| format!("初始化默认路由失败: {e}"))?;
+
+        conn.execute(
+            "INSERT OR IGNORE INTO app_settings (key, value_json, updated_at) VALUES ('bridge_sync_mode', '\"desktop_proxy\"', ?1)",
+            params![now],
+        )
+        .map_err(|e| format!("初始化桥接模式失败: {e}"))?;
+
+        conn.execute(
+            "INSERT OR IGNORE INTO app_settings (key, value_json, updated_at) VALUES ('bridge_auto_sync', 'true', ?1)",
+            params![now],
+        )
+        .map_err(|e| format!("初始化桥接自动同步配置失败: {e}"))?;
+
+        conn.execute(
+            "INSERT OR IGNORE INTO app_settings (key, value_json, updated_at) VALUES ('bridge_forward_hud', 'true', ?1)",
+            params![now],
+        )
+        .map_err(|e| format!("初始化桥接浮窗同步配置失败: {e}"))?;
 
         Ok(())
     }
@@ -498,7 +530,7 @@ mod tests {
 
         let diag = db.diagnostics().expect("diagnostics should work");
         assert!(diag.journal_mode.eq_ignore_ascii_case("wal"));
-        assert_eq!(diag.table_count, 9, "应精确创建 9 张核心业务表");
+        assert_eq!(diag.table_count, 10, "应精确创建 10 张核心业务表");
         assert_eq!(diag.provider_count, 7, "应初始化 7 个默认供应商预设");
 
         let test_res = db.run_self_test().expect("self test should pass");

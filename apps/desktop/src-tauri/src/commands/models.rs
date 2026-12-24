@@ -1,3 +1,4 @@
+use crate::bridge::BridgeService;
 use crate::db::Database;
 use crate::models::catalog::fetch_remote_models;
 use crate::models::router::{run_vision_test, VisionTestResult};
@@ -9,7 +10,7 @@ use crate::models::store::{
 };
 use crate::models::ModelService;
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, State};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,11 +33,16 @@ pub fn provider_list(db: State<'_, Database>) -> Result<Vec<ProviderItem>, Strin
 
 #[tauri::command]
 pub fn provider_upsert(
+    app: AppHandle,
     db: State<'_, Database>,
+    bridge: State<'_, BridgeService>,
     payload: ProviderUpsertPayload,
     api_key: Option<String>,
 ) -> Result<ProviderMutationResponse, String> {
     let (provider, config_version) = upsert_provider(&db, &KeyringSecretStore, payload, api_key)?;
+    if bridge.get_auto_sync() {
+        bridge.notify_config_updated(&db, Some(&app));
+    }
     Ok(ProviderMutationResponse {
         provider,
         config_version,
@@ -44,8 +50,17 @@ pub fn provider_upsert(
 }
 
 #[tauri::command]
-pub fn provider_delete(db: State<'_, Database>, id: String) -> Result<i64, String> {
-    delete_provider(&db, &KeyringSecretStore, &id)
+pub fn provider_delete(
+    app: AppHandle,
+    db: State<'_, Database>,
+    bridge: State<'_, BridgeService>,
+    id: String,
+) -> Result<i64, String> {
+    let ver = delete_provider(&db, &KeyringSecretStore, &id)?;
+    if bridge.get_auto_sync() {
+        bridge.notify_config_updated(&db, Some(&app));
+    }
+    Ok(ver)
 }
 
 #[tauri::command]
@@ -55,8 +70,10 @@ pub fn provider_reveal_key(db: State<'_, Database>, id: String) -> Result<String
 
 #[tauri::command]
 pub async fn provider_fetch_models(
+    app: AppHandle,
     db: State<'_, Database>,
     model_svc: State<'_, ModelService>,
+    bridge: State<'_, BridgeService>,
     provider_id: String,
 ) -> Result<FetchModelsResult, String> {
     let provider = get_provider(&db, &KeyringSecretStore, &provider_id)?;
@@ -74,6 +91,9 @@ pub async fn provider_fetch_models(
     .await?;
     let fetched_count = entries.len();
     let (added_count, models, config_version) = merge_fetched_models(&db, &provider_id, &entries)?;
+    if bridge.get_auto_sync() {
+        bridge.notify_config_updated(&db, Some(&app));
+    }
     Ok(FetchModelsResult {
         provider_id,
         used_url,
@@ -86,10 +106,15 @@ pub async fn provider_fetch_models(
 
 #[tauri::command]
 pub fn model_upsert(
+    app: AppHandle,
     db: State<'_, Database>,
+    bridge: State<'_, BridgeService>,
     payload: ModelUpsertPayload,
 ) -> Result<ModelMutationResponse, String> {
     let (model, config_version) = upsert_model(&db, payload)?;
+    if bridge.get_auto_sync() {
+        bridge.notify_config_updated(&db, Some(&app));
+    }
     Ok(ModelMutationResponse {
         model,
         config_version,
@@ -97,8 +122,17 @@ pub fn model_upsert(
 }
 
 #[tauri::command]
-pub fn model_delete(db: State<'_, Database>, id: String) -> Result<i64, String> {
-    delete_model(&db, &id)
+pub fn model_delete(
+    app: AppHandle,
+    db: State<'_, Database>,
+    bridge: State<'_, BridgeService>,
+    id: String,
+) -> Result<i64, String> {
+    let ver = delete_model(&db, &id)?;
+    if bridge.get_auto_sync() {
+        bridge.notify_config_updated(&db, Some(&app));
+    }
+    Ok(ver)
 }
 
 #[tauri::command]
@@ -108,12 +142,18 @@ pub fn route_get_active(db: State<'_, Database>) -> Result<ActiveRouteConfig, St
 
 #[tauri::command]
 pub fn route_set_active(
+    app: AppHandle,
     db: State<'_, Database>,
+    bridge: State<'_, BridgeService>,
     primary: RouteSlot,
     backup_enabled: bool,
     backup: Option<RouteSlot>,
 ) -> Result<ActiveRouteConfig, String> {
-    set_active_route(&db, primary, backup_enabled, backup)
+    let active = set_active_route(&db, primary, backup_enabled, backup)?;
+    if bridge.get_auto_sync() {
+        bridge.notify_config_updated(&db, Some(&app));
+    }
+    Ok(active)
 }
 
 #[tauri::command]

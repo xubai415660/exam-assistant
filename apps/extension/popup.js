@@ -892,7 +892,10 @@ saveBtn.addEventListener("click", async () => {
 testBtn.addEventListener("click", async () => {
   if (testBtn.disabled) return;
   const apiConfig = collectApiConfig();
-  if (!apiConfig.endpoint || !apiConfig.apiKey || !apiConfig.model) {
+  const isDesktopManaged =
+    lastDesktopBridgeState?.status === "connected" &&
+    lastDesktopBridgeState?.syncMode === "desktop_proxy";
+  if (!isDesktopManaged && (!apiConfig.endpoint || !apiConfig.apiKey || !apiConfig.model)) {
     setStatus("请先填好 API 链接、密钥并选择模型。", "err");
     return;
   }
@@ -1727,6 +1730,15 @@ chrome.storage.onChanged.addListener((changes, area) => {
       renderExamControls({ syncBookmarks: !wasBookmarkShown || !lastBookmarkTree });
     }).catch(() => {});
   }
+  if (area === "local" && changes.desktopBridgeState) {
+    renderDesktopBridgeStatus(changes.desktopBridgeState.newValue);
+  }
+  if (area === "local" && changes.apiConfig) {
+    const activeTag = document.activeElement?.tagName;
+    if (activeTag !== "INPUT" && activeTag !== "TEXTAREA") {
+      void loadAllSettings().catch(() => {});
+    }
+  }
   if (area === "session" && changes.latestSolveResult) {
     latestResult = changes.latestSolveResult.newValue;
     renderLatestResult();
@@ -1774,6 +1786,7 @@ document.getElementById("exportCfgBtn").addEventListener("click", async () => {
     answerBookmark: _bookmark,
     bookmarkBaseTitles: _bookmarkBaseTitles,
     questionBankRevision: _bankRev,
+    desktopBridgeState: _desktopBridgeState,
     ...settings
   } = await chrome.storage.local.get(null);
   downloadText(JSON.stringify(settings, null, 2), "application/json", "exam-assistant-v9-config.json");
@@ -1832,4 +1845,111 @@ if (chrome.bookmarks) {
   chrome.bookmarks.onChanged?.addListener(scheduleBookmarkSync);
   chrome.bookmarks.onMoved?.addListener(scheduleBookmarkSync);
 }
+const desktopBridgeDot = document.getElementById("desktopBridgeDot");
+const desktopBridgeText = document.getElementById("desktopBridgeText");
+const desktopPairToggleBtn = document.getElementById("desktopPairToggleBtn");
+const desktopReconnectBtn = document.getElementById("desktopReconnectBtn");
+const desktopPairBox = document.getElementById("desktopPairBox");
+const desktopPairInput = document.getElementById("desktopPairInput");
+const desktopPairSubmitBtn = document.getElementById("desktopPairSubmitBtn");
+const desktopKeyManagedHint = document.getElementById("desktopKeyManagedHint");
+let lastDesktopBridgeState = null;
+
+function renderDesktopBridgeStatus(bridge) {
+  if (!desktopBridgeDot || !desktopBridgeText) return;
+  const st = bridge && typeof bridge === "object" ? bridge : { status: "disconnected" };
+  lastDesktopBridgeState = st;
+  desktopBridgeDot.className = "h-dot";
+  const modeLabel = st.syncMode === "full_offline" ? "完整离线" : "桌面代理";
+  const verTag = st.configVersion ? ` · v${st.configVersion}` : "";
+
+  if (st.status === "connected") {
+    desktopBridgeDot.classList.add("ok");
+    const extra = st.primarySummary ? ` · ${st.primarySummary}` : "";
+    desktopBridgeText.textContent = `已连知微桌面端 · ${modeLabel}${verTag}${extra}`;
+    if (desktopPairBox) desktopPairBox.hidden = true;
+    if (desktopKeyManagedHint) {
+      desktopKeyManagedHint.hidden = st.syncMode !== "desktop_proxy";
+    }
+    if (st.syncMode === "desktop_proxy" && apiKeyInput && !apiKeyInput.value) {
+      apiKeyInput.placeholder = "由知微桌面端系统钥匙串安全托管（无需填写）";
+    }
+  } else if (st.status === "revoked") {
+    desktopBridgeDot.classList.add("err");
+    desktopBridgeText.textContent = "桌面授权已吊销 · 请重新配对";
+    if (desktopKeyManagedHint) desktopKeyManagedHint.hidden = true;
+  } else if (st.status === "pairing") {
+    desktopBridgeDot.classList.add("warn");
+    desktopBridgeText.textContent = "正在与知微桌面端握手配对...";
+  } else {
+    desktopBridgeDot.classList.add("warn");
+    desktopBridgeText.textContent = st.lastError || "未连知微桌面端（独立运行中）";
+    if (desktopKeyManagedHint) desktopKeyManagedHint.hidden = true;
+    if (apiKeyInput && !apiKeyInput.value) {
+      apiKeyInput.placeholder = "sk-...";
+    }
+  }
+}
+
+async function refreshDesktopBridgeStatus() {
+  try {
+    const res = await chrome.runtime.sendMessage({ action: "GET_DESKTOP_BRIDGE_STATUS" });
+    if (res?.ok) renderDesktopBridgeStatus(res.state);
+  } catch (_) {}
+}
+
+desktopPairToggleBtn?.addEventListener("click", () => {
+  if (!desktopPairBox) return;
+  desktopPairBox.hidden = !desktopPairBox.hidden;
+  if (!desktopPairBox.hidden) desktopPairInput?.focus();
+});
+
+desktopReconnectBtn?.addEventListener("click", async () => {
+  if (!desktopReconnectBtn) return;
+  desktopReconnectBtn.disabled = true;
+  desktopReconnectBtn.textContent = "连接中...";
+  try {
+    const res = await chrome.runtime.sendMessage({ action: "DESKTOP_BRIDGE_RECONNECT" });
+    if (res?.state) renderDesktopBridgeStatus(res.state);
+    if (res?.ok) {
+      await loadAllSettings();
+      setStatus("已连接知微桌面端并完成配置同步。", "ok");
+    } else {
+      setStatus(res?.error || "未检测到知微桌面端。", "warn");
+    }
+  } finally {
+    desktopReconnectBtn.disabled = false;
+    desktopReconnectBtn.textContent = "重连";
+  }
+});
+
+desktopPairSubmitBtn?.addEventListener("click", async () => {
+  const nonce = (desktopPairInput?.value || "").trim();
+  if (!nonce) {
+    setStatus("请先粘贴桌面端生成的配对码。", "warn");
+    return;
+  }
+  desktopPairSubmitBtn.disabled = true;
+  desktopPairSubmitBtn.textContent = "配对中...";
+  try {
+    const res = await chrome.runtime.sendMessage({
+      action: "DESKTOP_BRIDGE_PAIR_WITH_NONCE",
+      pairNonce: nonce
+    });
+    if (res?.state) renderDesktopBridgeStatus(res.state);
+    if (res?.ok) {
+      if (desktopPairInput) desktopPairInput.value = "";
+      if (desktopPairBox) desktopPairBox.hidden = true;
+      await loadAllSettings();
+      setStatus("配对成功！已同步知微桌面端配置。", "ok");
+    } else {
+      setStatus(res?.error || "配对失败，请检查配对码是否有效或已过期。", "err");
+    }
+  } finally {
+    desktopPairSubmitBtn.disabled = false;
+    desktopPairSubmitBtn.textContent = "配对";
+  }
+});
+
 void loadAllSettings().catch(() => setStatus("读取扩展设置失败，请重新打开。", "err"));
+void refreshDesktopBridgeStatus();

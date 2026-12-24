@@ -1,4 +1,5 @@
 pub mod banks;
+pub mod bridge;
 pub mod capture;
 pub mod commands;
 pub mod db;
@@ -11,6 +12,8 @@ pub mod vault;
 pub mod window;
 
 use banks::BankService;
+use bridge::server::spawn_bridge_server;
+use bridge::{BridgeService, BRIDGE_DEFAULT_PORT};
 use db::Database;
 use models::ModelService;
 use solve::pipeline::SolveService;
@@ -32,6 +35,9 @@ pub fn run() {
             let bank_service = BankService::new(&database)?;
             let model_service = ModelService::new();
             let solve_service = SolveService::new(&database, app_data_dir.clone());
+            let app_version = app.package_info().version.to_string();
+            let bridge_service =
+                BridgeService::new(&database, app_data_dir.clone(), app_version, BRIDGE_DEFAULT_PORT);
 
             let initial_theme = database
                 .get_setting("theme_mode")
@@ -49,7 +55,10 @@ pub fn run() {
             app.manage(bank_service);
             app.manage(model_service);
             app.manage(solve_service);
+            app.manage(bridge_service);
             app.manage(win_ctrl);
+
+            spawn_bridge_server(app.handle(), BRIDGE_DEFAULT_PORT);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -117,6 +126,16 @@ pub fn run() {
             commands::usage::usage_get_preferences,
             commands::usage::usage_set_preferences,
             commands::usage::usage_export_report,
+            commands::bridge::extension_detect_browsers,
+            commands::bridge::extension_get_status,
+            commands::bridge::extension_sync_now,
+            commands::bridge::extension_set_sync_mode,
+            commands::bridge::extension_set_options,
+            commands::bridge::extension_revoke_client,
+            commands::bridge::extension_issue_pair_nonce,
+            commands::bridge::extension_open_install_dir,
+            commands::bridge::extension_restart_bridge,
+            commands::bridge::extension_install_launch,
         ])
         .run(tauri::generate_context!())
         .expect("启动 知微 · Lucid Desktop 失败");

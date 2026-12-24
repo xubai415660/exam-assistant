@@ -1,4 +1,5 @@
 pub mod banks;
+pub mod bridge;
 pub mod models;
 pub mod solve;
 pub mod usage;

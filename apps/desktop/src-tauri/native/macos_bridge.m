@@ -359,3 +359,18 @@ int lucid_mac_render_ocr_sample_png(
 void lucid_mac_free_ptr(void *ptr) {
     if (ptr) free(ptr);
 }
+
+// 探测 macOS 默认 HTTPS 浏览器 Bundle ID（如 com.google.Chrome / com.apple.Safari）
+int lucid_mac_default_browser_bundle_id(char **out_bundle_id) {
+    @autoreleasepool {
+        if (!out_bundle_id) return 1;
+        NSURL *httpsUrl = [NSURL URLWithString:@"https://example.com"];
+        NSURL *appUrl = [[NSWorkspace sharedWorkspace] URLForApplicationToOpenURL:httpsUrl];
+        if (!appUrl) return 2;
+        NSBundle *bundle = [NSBundle bundleWithURL:appUrl];
+        NSString *bid = bundle.bundleIdentifier;
+        if (!bid || bid.length == 0) return 3;
+        *out_bundle_id = strdup(bid.UTF8String);
+        return 0;
+    }
+}
