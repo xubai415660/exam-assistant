@@ -511,6 +511,200 @@ export interface SolveErrorEvent {
   recordId: string | null;
 }
 
+// M5: 用量统计、热力图分析与单价回算
+export type UsageRangePreset = "today" | "7d" | "30d" | "this_month" | "this_year" | "all" | "custom";
+export type HeatmapPaletteKey = "amethyst" | "aurora" | "emerald" | "amber";
+
+export interface UsageQuery {
+  range?: UsageRangePreset;
+  startDate?: string;
+  endDate?: string;
+  exactDate?: string;
+  scenario?: string;
+  providerIds?: string[];
+  modelId?: string;
+  statusGroup?: "all" | "2xx" | "4xx" | "5xx" | "timeout";
+}
+
+export interface UsagePreferences {
+  fxRateUsdCny: number;
+  displayCurrency: "CNY" | "USD";
+  heatmapPalette: HeatmapPaletteKey;
+  monthlyBudgetCny: number | null;
+}
+
+export interface DailyUsagePoint {
+  date: string;
+  requestCount: number;
+  successCount: number;
+  uncachedInputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  costUsd: number;
+  costCny: number;
+  level: 0 | 1 | 2 | 3 | 4;
+}
+
+export interface PeakDayInsight {
+  date: string;
+  tokens: number;
+  sharePct: number;
+}
+
+export interface ConcentrationWindow {
+  startDate: string;
+  endDate: string;
+  days: number;
+  tokens: number;
+  sharePct: number;
+  peakDate: string;
+  peakTokens: number;
+  peakSharePct: number;
+}
+
+export interface ScaleRulerInfo {
+  totalTokens: number;
+  logPosition: number;
+  tierLabel: string;
+}
+
+export interface ProviderUsageChip {
+  providerId: string;
+  providerName: string;
+  requestCount: number;
+  totalTokens: number;
+}
+
+export interface ModelUsageOption {
+  providerId: string;
+  modelId: string;
+  requestCount: number;
+}
+
+export interface UsageOverview {
+  startDate: string;
+  endDate: string;
+  naturalDays: number;
+  activeDays: number;
+  firstUseDate: string | null;
+  preferences: UsagePreferences;
+
+  totalCostUsd: number;
+  totalCostCny: number;
+  dailyAvgCostUsd: number;
+  dailyAvgCostCny: number;
+  activeDailyAvgCostUsd: number;
+  activeDailyAvgCostCny: number;
+
+  totalRequests: number;
+  successRequests: number;
+  failedRequests: number;
+  backupRequests: number;
+  estimatedRequests: number;
+  bankSavedCount: number;
+  bankSavedEstCny: number;
+
+  uncachedInputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  totalInputTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  cacheHitRate: number;
+
+  todayTokens: number;
+  monthTokens: number;
+  yearTokens: number;
+  monthCostCny: number;
+
+  daily: DailyUsagePoint[];
+  topPeaks: PeakDayInsight[];
+  concentration: ConcentrationWindow | null;
+  scaleRuler: ScaleRulerInfo;
+  availableProviders: ProviderUsageChip[];
+  availableModels: ModelUsageOption[];
+  queryElapsedMs: number;
+}
+
+export interface UsageBreakdownRow {
+  key: string;
+  label: string;
+  providerId: string;
+  providerName: string;
+  modelId: string | null;
+  requestCount: number;
+  successCount: number;
+  failedCount: number;
+  backupCount: number;
+  successRate: number;
+  uncachedInputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  tokenSharePct: number;
+  cacheHitRate: number;
+  costUsd: number;
+  costCny: number;
+  costSharePct: number;
+  hasUnpricedLogs: boolean;
+  avgTtftMs: number | null;
+  avgTotalMs: number;
+  avgTokensPerSec: number | null;
+}
+
+export interface LogCursor {
+  createdAt: number;
+  id: string;
+}
+
+export interface ApiRequestLogRow {
+  id: string;
+  solveRecordId: string | null;
+  createdAt: number;
+  localDate: string;
+  scenario: string;
+  providerId: string;
+  providerName: string;
+  modelId: string;
+  reasoningEffort: string;
+  imageDetail: string;
+  isBackup: boolean;
+  statusCode: number | null;
+  status: string;
+  uncachedInputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  cacheHitRate: number;
+  usageSource: "exact" | "estimated" | "none" | string;
+  costUsd: number | null;
+  costCny: number | null;
+  ttftMs: number | null;
+  reasoningMs: number | null;
+  totalMs: number;
+  tokensPerSec: number | null;
+  errorMessage: string;
+}
+
+export interface UsageLogsPage {
+  items: ApiRequestLogRow[];
+  total: number;
+  nextCursor: LogCursor | null;
+  hasMore: boolean;
+}
+
+export interface RecalculateCostResult {
+  updatedLogs: number;
+  updatedRollups: number;
+  elapsedMs: number;
+}
+
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
@@ -634,6 +828,28 @@ export const ipc = {
     invoke<number>("history_cleanup_captures", { olderThanDays }),
   exportHistory: (filter: HistoryFilter, format: "md" | "json" | "csv", outputPath: string) =>
     invoke<number>("history_export", { filter, format, outputPath }),
+
+  // M5: 用量统计、热力图分析与单价回算
+  getUsageOverview: (query?: UsageQuery) =>
+    invoke<UsageOverview>("usage_get_overview", { query: query ?? {} }),
+  getUsageBreakdown: (query: UsageQuery | undefined, groupBy: "provider" | "model") =>
+    invoke<UsageBreakdownRow[]>("usage_get_breakdown", { query: query ?? {}, groupBy }),
+  listUsageLogs: (query: UsageQuery | undefined, cursor?: LogCursor | null, limit = 100) =>
+    invoke<UsageLogsPage>("usage_list_logs", {
+      query: query ?? {},
+      cursor: cursor ?? null,
+      limit
+    }),
+  recalculateUsageCost: (providerId?: string | null, modelId?: string | null) =>
+    invoke<RecalculateCostResult>("usage_recalculate_cost", {
+      providerId: providerId ?? null,
+      modelId: modelId ?? null
+    }),
+  getUsagePreferences: () => invoke<UsagePreferences>("usage_get_preferences"),
+  setUsagePreferences: (preferences: UsagePreferences) =>
+    invoke<UsagePreferences>("usage_set_preferences", { preferences }),
+  exportUsageReport: (query: UsageQuery | undefined, format: "csv" | "json", outputPath: string) =>
+    invoke<number>("usage_export_report", { query: query ?? {}, format, outputPath }),
 
   onHudState: (cb: (snap: HudStateSnapshot) => void): Promise<UnlistenFn> =>
     listen<HudStateSnapshot>("lucid:hud-state", (e) => cb(e.payload)),

@@ -44,6 +44,7 @@ import { BanksPage } from "./features/banks/BanksPage";
 import { HistoryPage } from "./features/history/HistoryPage";
 import { ModelsPage } from "./features/models/ModelsPage";
 import { EFFORT_OPTIONS, effortLabel } from "./features/models/helpers";
+import { UsagePage } from "./features/usage/UsagePage";
 import { WorkspacePage, type LiveSolveViewState } from "./features/workspace/WorkspacePage";
 
 type NavKey = "workspace" | "history" | "banks" | "models" | "usage" | "settings";
@@ -53,7 +54,7 @@ const NAV_ITEMS: Array<{ key: NavKey; label: string; badge?: string; icon: typeo
   { key: "history", label: "识题记录", icon: History },
   { key: "banks", label: "题库中心", icon: BookOpen },
   { key: "models", label: "模型与路由", icon: Cpu },
-  { key: "usage", label: "用量统计", badge: "M5", icon: BarChart3 },
+  { key: "usage", label: "用量统计", icon: BarChart3 },
   { key: "settings", label: "设置与生态", icon: Settings }
 ];
 
@@ -73,6 +74,7 @@ export default function App() {
   const [recentRecords, setRecentRecords] = useState<SolveRecordSummary[]>([]);
   const [totalHistoryCount, setTotalHistoryCount] = useState<number>(0);
   const [historyRefreshSignal, setHistoryRefreshSignal] = useState<number>(0);
+  const [focusedHistoryId, setFocusedHistoryId] = useState<string | null>(null);
   const [liveSolve, setLiveSolve] = useState<LiveSolveViewState | null>(null);
 
   const [bankMenuOpen, setBankMenuOpen] = useState(false);
@@ -444,7 +446,7 @@ export default function App() {
                 color: "var(--accent-primary)"
               }}
             >
-              M4 Desktop
+              M5 Desktop
             </span>
           </div>
         </div>
@@ -1044,6 +1046,7 @@ export default function App() {
               banks={banks}
               providers={providers}
               refreshSignal={historyRefreshSignal}
+              initialRecordId={focusedHistoryId}
               onRecordsChanged={refreshDiagnostics}
             />
           )}
@@ -1060,7 +1063,18 @@ export default function App() {
             />
           )}
 
-          {nav !== "workspace" && nav !== "history" && nav !== "banks" && nav !== "models" && (
+          {nav === "usage" && (
+            <UsagePage
+              providers={providers}
+              onOpenSolveRecord={(recordId) => {
+                setFocusedHistoryId(recordId);
+                setNav("history");
+              }}
+              onNavigateModels={() => setNav("models")}
+            />
+          )}
+
+          {nav === "settings" && (
             <div className="mx-auto flex max-w-[820px] flex-col gap-4">
               <div className="codex-card flex flex-col gap-2.5 p-6">
                 <div className="flex items-center gap-2">

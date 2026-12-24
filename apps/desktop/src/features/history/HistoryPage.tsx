@@ -42,11 +42,13 @@ export function HistoryPage({
   banks,
   providers,
   refreshSignal,
+  initialRecordId,
   onRecordsChanged
 }: {
   banks: BankSummary[];
   providers: ProviderItem[];
   refreshSignal: number;
+  initialRecordId?: string | null;
   onRecordsChanged: () => Promise<void>;
 }) {
   const [keyword, setKeyword] = useState("");
@@ -67,7 +69,13 @@ export function HistoryPage({
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
 
   // 右侧详情抽屉
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialRecordId ?? null);
+
+  useEffect(() => {
+    if (initialRecordId) {
+      setSelectedId(initialRecordId);
+    }
+  }, [initialRecordId]);
   const [detail, setDetail] = useState<SolveRecordDetail | null>(null);
   const [drawerTab, setDrawerTab] = useState<"answer" | "question" | "ocr">("answer");
   const [noteDraft, setNoteDraft] = useState("");

@@ -6,6 +6,7 @@ pub mod matcher;
 pub mod models;
 pub mod ocr;
 pub mod solve;
+pub mod usage;
 pub mod vault;
 pub mod window;
 
@@ -109,6 +110,13 @@ pub fn run() {
             commands::solve::history_delete,
             commands::solve::history_cleanup_captures,
             commands::solve::history_export,
+            commands::usage::usage_get_overview,
+            commands::usage::usage_get_breakdown,
+            commands::usage::usage_list_logs,
+            commands::usage::usage_recalculate_cost,
+            commands::usage::usage_get_preferences,
+            commands::usage::usage_set_preferences,
+            commands::usage::usage_export_report,
         ])
         .run(tauri::generate_context!())
         .expect("启动 知微 · Lucid Desktop 失败");

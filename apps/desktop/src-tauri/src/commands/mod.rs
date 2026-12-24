@@ -1,6 +1,7 @@
 pub mod banks;
 pub mod models;
 pub mod solve;
+pub mod usage;
 
 use crate::banks::list_banks;
 use crate::db::{Database, DbDiagnostics, DbSelfTestResult};
