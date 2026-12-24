@@ -294,6 +294,31 @@ impl Database {
             .map_err(|e| format!("初始化默认供应商失败: {e}"))?;
         }
 
+        // 初始化内置默认模型与官方参考单价（INSERT OR IGNORE 保留用户自定义）
+        let default_models: &[(&str, &str, &str, &str, Option<i32>, i32, &str, Option<f64>, Option<f64>, Option<f64>, Option<f64>)] = &[
+            ("preset-deepseek-flash", "deepseek", "deepseek-flash", "DeepSeek Flash", Some(1), 1, "CNY", Some(1.0), Some(4.0), Some(0.1), None),
+            ("preset-deepseek-chat", "deepseek", "deepseek-chat", "DeepSeek Chat", Some(0), 0, "CNY", Some(2.0), Some(8.0), Some(0.2), None),
+            ("preset-qwen3-vl-plus", "qwen", "qwen3-vl-plus", "Qwen3-VL-Plus", Some(1), 1, "CNY", Some(2.0), Some(6.0), Some(0.2), None),
+            ("preset-qwen3-vl-flash", "qwen", "qwen3-vl-flash", "Qwen3-VL-Flash", Some(1), 1, "CNY", Some(0.3), Some(1.2), Some(0.03), None),
+            ("preset-glm-5.3-flash", "zhipu", "glm-5.3-flash", "GLM-5.3-Flash", Some(1), 1, "CNY", Some(0.5), Some(2.0), Some(0.05), None),
+            ("preset-gemini-2.5-flash", "gemini", "gemini-2.5-flash", "Gemini 2.5 Flash", Some(1), 1, "USD", Some(0.3), Some(2.5), Some(0.03), None),
+            ("preset-gemini-2.5-pro", "gemini", "gemini-2.5-pro", "Gemini 2.5 Pro", Some(1), 1, "USD", Some(1.25), Some(10.0), Some(0.125), None),
+            ("preset-gpt-4o", "openai", "gpt-4o", "GPT-4o", Some(1), 0, "USD", Some(2.5), Some(10.0), Some(1.25), None),
+            ("preset-gpt-4o-mini", "openai", "gpt-4o-mini", "GPT-4o mini", Some(1), 0, "USD", Some(0.15), Some(0.6), Some(0.075), None),
+            ("preset-claude-sonnet-4-5", "anthropic", "claude-sonnet-4-5", "Claude Sonnet 4.5", Some(1), 1, "USD", Some(3.0), Some(15.0), Some(0.3), Some(3.75)),
+        ];
+        for (id, provider_id, model_id, display_name, supports_vision, supports_reasoning, currency, p_in, p_out, p_cr, p_cw) in default_models {
+            conn.execute(
+                "INSERT OR IGNORE INTO models (
+                    id, provider_id, model_id, display_name, supports_vision, supports_reasoning,
+                    price_currency, input_price_per_m, output_price_per_m, cache_read_price_per_m, cache_write_price_per_m,
+                    is_custom, enabled
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, 1)",
+                params![id, provider_id, model_id, display_name, supports_vision, supports_reasoning, currency, p_in, p_out, p_cr, p_cw],
+            )
+            .map_err(|e| format!("初始化默认模型失败: {e}"))?;
+        }
+
         let templates = [
             ("builtin-frontend", "前端考纲校准（默认）", 1, "严格区分 ES6(ES2015) 与后续版本；let/const 存在变量提升与暂时性死区 TDZ；flex: 1 等价于 1 1 0%。"),
             ("builtin-general", "通用全科模式", 1, "仔细识别单选、多选、判断、填空与简答题；多选题逐项核对不漏选不错选。"),
@@ -312,6 +337,25 @@ impl Database {
             params![now],
         )
         .map_err(|e| format!("初始化主题配置失败: {e}"))?;
+
+        conn.execute(
+            "INSERT OR IGNORE INTO app_settings (key, value_json, updated_at) VALUES ('config_version', '1', ?1)",
+            params![now],
+        )
+        .map_err(|e| format!("初始化配置版本失败: {e}"))?;
+
+        conn.execute(
+            "INSERT OR IGNORE INTO app_settings (key, value_json, updated_at) VALUES ('fx_rate_usd_cny', '7.2', ?1)",
+            params![now],
+        )
+        .map_err(|e| format!("初始化汇率配置失败: {e}"))?;
+
+        let default_route_json = r#"{"primary":{"providerId":"qwen","modelId":"qwen3-vl-plus","reasoningEffort":"","imageDetail":"auto"},"backupEnabled":false,"backup":{"providerId":"gemini","modelId":"gemini-2.5-flash","reasoningEffort":"","imageDetail":"auto"}}"#;
+        conn.execute(
+            "INSERT OR IGNORE INTO app_settings (key, value_json, updated_at) VALUES ('active_route', ?1, ?2)",
+            params![default_route_json, now],
+        )
+        .map_err(|e| format!("初始化默认路由失败: {e}"))?;
 
         Ok(())
     }

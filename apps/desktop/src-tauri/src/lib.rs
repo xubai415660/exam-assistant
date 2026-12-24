@@ -2,12 +2,14 @@ pub mod banks;
 pub mod commands;
 pub mod db;
 pub mod matcher;
+pub mod models;
 pub mod ocr;
 pub mod vault;
 pub mod window;
 
 use banks::BankService;
 use db::Database;
+use models::ModelService;
 use tauri::Manager;
 use window::{init_windows, register_default_shortcuts, setup_tray, WindowController};
 
@@ -24,6 +26,7 @@ pub fn run() {
             let db_path = app_data_dir.join("lucid.db");
             let database = Database::open(&db_path)?;
             let bank_service = BankService::new(&database)?;
+            let model_service = ModelService::new();
 
             let initial_theme = database
                 .get_setting("theme_mode")
@@ -39,6 +42,7 @@ pub fn run() {
 
             app.manage(database);
             app.manage(bank_service);
+            app.manage(model_service);
             app.manage(win_ctrl);
             Ok(())
         })
@@ -72,6 +76,17 @@ pub fn run() {
             commands::banks::bank_export_json,
             commands::banks::bank_export_template,
             commands::banks::bank_match_live,
+            commands::models::provider_list,
+            commands::models::provider_upsert,
+            commands::models::provider_delete,
+            commands::models::provider_reveal_key,
+            commands::models::provider_fetch_models,
+            commands::models::model_upsert,
+            commands::models::model_delete,
+            commands::models::route_get_active,
+            commands::models::route_set_active,
+            commands::models::route_test_vision,
+            commands::health_run_check,
         ])
         .run(tauri::generate_context!())
         .expect("启动 知微 · Lucid Desktop 失败");

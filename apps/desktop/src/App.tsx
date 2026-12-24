@@ -1,6 +1,7 @@
 import { MODEL_PRICING_PRESETS, PROVIDER_PRESETS, buildQuestionBankIndex, matchSingleQuestion } from "@lucid/shared-core";
 import {
   Activity,
+  AlertTriangle,
   BarChart3,
   BookOpen,
   CheckCircle2,
@@ -16,11 +17,13 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Play,
+  RefreshCw,
   ScanText,
   Settings,
   Shield,
   ShieldAlert,
   Sparkles,
+  Stethoscope,
   Sun,
   Zap
 } from "lucide-react";
@@ -28,16 +31,22 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ipc,
   isTauriRuntime,
+  type ActiveRouteConfig,
   type BankSummary,
   type DbSelfTestResult,
+  type HealthCheckReport,
   type HudDisplayPayload,
   type OcrProbeResult,
+  type ProviderItem,
+  type ReasoningEffort,
   type SystemDiagnostics,
   type ThemeMode,
   type VaultRoundtripResult
 } from "./lib/ipc";
 import { applyDocumentTheme, watchSystemTheme } from "./lib/theme";
 import { BanksPage } from "./features/banks/BanksPage";
+import { ModelsPage } from "./features/models/ModelsPage";
+import { EFFORT_OPTIONS, effortLabel } from "./features/models/helpers";
 
 type NavKey = "workspace" | "history" | "banks" | "models" | "usage" | "settings";
 
@@ -81,7 +90,13 @@ export default function App() {
   const [diag, setDiag] = useState<SystemDiagnostics | null>(null);
   const [diagError, setDiagError] = useState<string>("");
   const [banks, setBanks] = useState<BankSummary[]>([]);
+  const [providers, setProviders] = useState<ProviderItem[]>([]);
+  const [activeRoute, setActiveRoute] = useState<ActiveRouteConfig | null>(null);
   const [bankMenuOpen, setBankMenuOpen] = useState(false);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [healthMenuOpen, setHealthMenuOpen] = useState(false);
+  const [healthReport, setHealthReport] = useState<HealthCheckReport | null>(null);
+  const [healthBusy, setHealthBusy] = useState(false);
   const [dbTest, setDbTest] = useState<DbSelfTestResult | null>(null);
   const [vaultTest, setVaultTest] = useState<VaultRoundtripResult | null>(null);
   const [ocrResult, setOcrResult] = useState<OcrProbeResult | null>(null);
@@ -103,9 +118,16 @@ export default function App() {
   const refreshDiagnostics = async () => {
     if (!isTauriRuntime()) return;
     try {
-      const [next, bankList] = await Promise.all([ipc.getDiagnostics(), ipc.listBanks()]);
+      const [next, bankList, providerList, routeCfg] = await Promise.all([
+        ipc.getDiagnostics(),
+        ipc.listBanks(),
+        ipc.listProviders(),
+        ipc.getActiveRoute()
+      ]);
       setDiag(next);
       setBanks(bankList);
+      setProviders(providerList);
+      setActiveRoute(routeCfg);
       setDiagError("");
       const savedTheme = next.hud.themeMode || "system";
       themeRef.current = savedTheme;
@@ -114,6 +136,50 @@ export default function App() {
     } catch (err) {
       setDiagError(String(err));
     }
+  };
+
+  const handleRunHealthCheck = async (testModels = true) => {
+    if (!isTauriRuntime()) return;
+    setHealthBusy(true);
+    try {
+      const report = await ipc.runHealthCheck(testModels);
+      setHealthReport(report);
+      await refreshDiagnostics();
+    } catch (err) {
+      setDiagError(`考前体检执行失败：${String(err)}`);
+    } finally {
+      setHealthBusy(false);
+    }
+  };
+
+  const handleQuickSelectModel = async (providerId: string, modelId: string) => {
+    if (!isTauriRuntime() || !activeRoute) return;
+    const saved = await ipc.setActiveRoute(
+      { ...activeRoute.primary, providerId, modelId },
+      activeRoute.backupEnabled,
+      activeRoute.backup
+    );
+    setActiveRoute(saved);
+  };
+
+  const handleQuickEffortChange = async (effort: ReasoningEffort) => {
+    if (!isTauriRuntime() || !activeRoute) return;
+    const saved = await ipc.setActiveRoute(
+      { ...activeRoute.primary, reasoningEffort: effort },
+      activeRoute.backupEnabled,
+      activeRoute.backup
+    );
+    setActiveRoute(saved);
+  };
+
+  const handleQuickToggleBackup = async () => {
+    if (!isTauriRuntime() || !activeRoute) return;
+    const saved = await ipc.setActiveRoute(
+      activeRoute.primary,
+      !activeRoute.backupEnabled,
+      activeRoute.backup
+    );
+    setActiveRoute(saved);
   };
 
   useEffect(() => {
@@ -257,6 +323,42 @@ export default function App() {
   const sharingReadback = diag?.hud.actualSharingType;
   const enabledBanksCount = banks.filter((b) => b.enabled).length;
   const enabledQuestionsCount = banks.filter((b) => b.enabled).reduce((s, b) => s + b.totalCount, 0);
+  const activePrimaryProvider = useMemo(
+    () => providers.find((p) => p.id === activeRoute?.primary.providerId) ?? null,
+    [providers, activeRoute]
+  );
+  const quickSelectableModels = useMemo(() => {
+    const items: Array<{
+      providerId: string;
+      providerName: string;
+      hasKey: boolean;
+      modelId: string;
+      supportsVision: boolean | null;
+      visionInferred: boolean;
+      latencyMs: number | null;
+    }> = [];
+    for (const p of providers) {
+      for (const m of p.models) {
+        if (m.supportsVision === false) continue;
+        items.push({
+          providerId: p.id,
+          providerName: p.name,
+          hasKey: p.hasKey,
+          modelId: m.modelId,
+          supportsVision: m.supportsVision,
+          visionInferred: m.visionInferred,
+          latencyMs: m.lastTestLatencyMs
+        });
+      }
+    }
+    return items.sort((a, b) => Number(b.hasKey) - Number(a.hasKey));
+  }, [providers]);
+
+  const openTopMenu = (which: "bank" | "model" | "health") => {
+    setBankMenuOpen(which === "bank" ? (v) => !v : false);
+    setModelMenuOpen(which === "model" ? (v) => !v : false);
+    setHealthMenuOpen(which === "health" ? (v) => !v : false);
+  };
 
   const handleQuickToggleBank = async (bank: BankSummary) => {
     if (!isTauriRuntime()) return;
@@ -303,7 +405,7 @@ export default function App() {
                 color: "var(--accent-primary)"
               }}
             >
-              M1 Desktop
+              M3 Desktop
             </span>
           </div>
         </div>
@@ -314,7 +416,7 @@ export default function App() {
           <div className="relative">
             <button
               type="button"
-              onClick={() => setBankMenuOpen((v) => !v)}
+              onClick={() => openTopMenu("bank")}
               className="flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors"
               style={{
                 background: enabledBanksCount > 0 ? "var(--accent-soft)" : "var(--bg-surface-elevated)",
@@ -326,7 +428,7 @@ export default function App() {
               <span>
                 {banks.length === 0
                   ? "未导入题库"
-                  : `题库: 已启 ${enabledBanksCount}/${banks.length} (${enabledQuestionsCount}题)`}
+                  : `题库: ${enabledBanksCount}/${banks.length} (${enabledQuestionsCount}题)`}
               </span>
               <ChevronDown size={11} />
             </button>
@@ -385,6 +487,300 @@ export default function App() {
                         </span>
                       </label>
                     ))
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 全局模型速选胶囊 */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => openTopMenu("model")}
+              className="flex max-w-[240px] items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors"
+              style={{
+                background: activePrimaryProvider?.hasKey
+                  ? "var(--bg-surface)"
+                  : "var(--semantic-warning-soft)",
+                borderColor: "var(--border-subtle)",
+                color: activePrimaryProvider?.hasKey ? "var(--text-primary)" : "var(--semantic-warning)"
+              }}
+              title="点击快速切换主模型、思考档位与备线状态"
+            >
+              <Cpu size={12} style={{ color: "var(--accent-primary)" }} className="shrink-0" />
+              <span className="truncate font-mono-num">
+                {activeRoute?.primary.modelId || "未选模型"}
+              </span>
+              <span
+                className="shrink-0 rounded px-1 text-[10px]"
+                style={{ background: "var(--accent-soft)", color: "var(--accent-primary)" }}
+              >
+                {effortLabel(activeRoute?.primary.reasoningEffort)}
+              </span>
+              {activeRoute?.backupEnabled && (
+                <span
+                  className="hidden h-1.5 w-1.5 shrink-0 rounded-full sm:inline-block"
+                  style={{ background: "var(--semantic-success)" }}
+                  title="备线容灾已就绪"
+                />
+              )}
+              <ChevronDown size={11} className="shrink-0" />
+            </button>
+
+            {modelMenuOpen && (
+              <div
+                className="glass-hud absolute right-0 top-[34px] z-40 w-[320px] rounded-xl p-2.5"
+                style={{ background: "var(--bg-surface)" }}
+              >
+                <div
+                  className="flex items-center justify-between border-b px-1 pb-2 text-[11px] font-semibold"
+                  style={{ borderColor: "var(--border-subtle)", color: "var(--text-muted)" }}
+                >
+                  <span>主模型速选与思考档位</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModelMenuOpen(false);
+                      setNav("models");
+                    }}
+                    style={{ color: "var(--accent-primary)" }}
+                  >
+                    模型中心 ↗
+                  </button>
+                </div>
+
+                {/* 思考档位速切 */}
+                <div className="mt-2">
+                  <div className="mb-1 flex items-center justify-between text-[11px]" style={{ color: "var(--text-muted)" }}>
+                    <span>思考强度</span>
+                    <button
+                      type="button"
+                      onClick={() => void handleQuickToggleBackup()}
+                      className="text-[11px] font-medium"
+                      style={{
+                        color: activeRoute?.backupEnabled ? "var(--semantic-success)" : "var(--text-secondary)"
+                      }}
+                    >
+                      备线容灾：{activeRoute?.backupEnabled ? "已开启" : "已关闭"}
+                    </button>
+                  </div>
+                  <div
+                    className="grid grid-cols-7 gap-0.5 rounded-lg border p-0.5"
+                    style={{ background: "var(--bg-surface-elevated)", borderColor: "var(--border-subtle)" }}
+                  >
+                    {EFFORT_OPTIONS.map((opt) => {
+                      const active = (activeRoute?.primary.reasoningEffort || "") === opt.value;
+                      return (
+                        <button
+                          key={opt.value || "default"}
+                          type="button"
+                          onClick={() => void handleQuickEffortChange(opt.value)}
+                          className="rounded py-1 text-[10.5px] font-medium"
+                          style={{
+                            background: active ? "var(--bg-surface)" : "transparent",
+                            color: active ? "var(--accent-primary)" : "var(--text-secondary)"
+                          }}
+                        >
+                          {opt.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 视觉模型快捷列表 */}
+                <div className="mt-2 max-h-56 space-y-1 overflow-y-auto pr-0.5">
+                  {quickSelectableModels.map((item) => {
+                    const isCurrent =
+                      activeRoute?.primary.providerId === item.providerId &&
+                      activeRoute?.primary.modelId === item.modelId;
+                    return (
+                      <button
+                        key={`${item.providerId}:${item.modelId}`}
+                        type="button"
+                        onClick={() => {
+                          void handleQuickSelectModel(item.providerId, item.modelId);
+                          setModelMenuOpen(false);
+                        }}
+                        className="flex w-full items-center justify-between gap-2 rounded-lg border px-2 py-1.5 text-left text-[11.5px] transition-colors"
+                        style={{
+                          background: isCurrent ? "var(--accent-soft)" : "var(--bg-surface-elevated)",
+                          borderColor: isCurrent ? "var(--accent-primary)" : "transparent",
+                          color: isCurrent ? "var(--accent-primary)" : "var(--text-primary)"
+                        }}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className="h-1.5 w-1.5 shrink-0 rounded-full"
+                              style={{
+                                background: item.hasKey ? "var(--semantic-success)" : "var(--border-strong)"
+                              }}
+                            />
+                            <span className="truncate font-mono-num font-medium">{item.modelId}</span>
+                          </div>
+                          <span className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>
+                            {item.providerName}
+                            {!item.hasKey ? " · 未配 Key" : ""}
+                          </span>
+                        </div>
+                        {item.latencyMs != null && (
+                          <span className="shrink-0 font-mono-num text-[10.5px]" style={{ color: "var(--text-muted)" }}>
+                            {item.latencyMs}ms
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 考前一键体检指示灯胶囊 */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                openTopMenu("health");
+                if (!healthReport && !healthBusy) {
+                  void handleRunHealthCheck(false);
+                }
+              }}
+              className="flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors"
+              style={{
+                background:
+                  healthReport?.overall === "ok"
+                    ? "var(--semantic-success-soft)"
+                    : healthReport?.overall === "warn"
+                      ? "var(--semantic-warning-soft)"
+                      : healthReport?.overall === "error"
+                        ? "var(--semantic-danger-soft)"
+                        : "var(--bg-surface-elevated)",
+                borderColor: "var(--border-subtle)",
+                color:
+                  healthReport?.overall === "ok"
+                    ? "var(--semantic-success)"
+                    : healthReport?.overall === "warn"
+                      ? "var(--semantic-warning)"
+                      : healthReport?.overall === "error"
+                        ? "var(--semantic-danger)"
+                        : "var(--text-secondary)"
+              }}
+              title="考前全链路体检（权限 / 防录屏 / 题库 / 主备识图测速）"
+            >
+              <Stethoscope size={12} />
+              <span>
+                {healthBusy
+                  ? "体检中…"
+                  : healthReport?.overall === "ok"
+                    ? "体检正常"
+                    : healthReport?.overall === "warn"
+                      ? "体检待优化"
+                      : healthReport?.overall === "error"
+                        ? "体检告警"
+                        : "考前体检"}
+              </span>
+            </button>
+
+            {healthMenuOpen && (
+              <div
+                className="glass-hud absolute right-0 top-[34px] z-40 w-[348px] rounded-xl p-3"
+                style={{ background: "var(--bg-surface)" }}
+              >
+                <div
+                  className="flex items-center justify-between border-b pb-2"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <div>
+                    <div className="text-[12.5px] font-semibold">考前一键全链路体检</div>
+                    <div className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>
+                      并发校验权限、防录屏、题库与主/备模型固定 OK 识图延迟
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={healthBusy}
+                    onClick={() => void handleRunHealthCheck(true)}
+                    className="flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-[11.5px] font-medium text-white disabled:opacity-50"
+                    style={{ background: "var(--accent-primary)" }}
+                  >
+                    <RefreshCw size={11.5} className={healthBusy ? "animate-spin" : ""} />
+                    <span>{healthBusy ? "测速中…" : "全链路测速"}</span>
+                  </button>
+                </div>
+
+                <div className="mt-2 space-y-1.5">
+                  {healthReport ? (
+                    healthReport.items.map((item) => {
+                      const color =
+                        item.level === "ok"
+                          ? "var(--semantic-success)"
+                          : item.level === "warn"
+                            ? "var(--semantic-warning)"
+                            : item.level === "error"
+                              ? "var(--semantic-danger)"
+                              : "var(--text-muted)";
+                      return (
+                        <div
+                          key={item.id}
+                          className="rounded-lg border px-2.5 py-2 text-[11.5px]"
+                          style={{
+                            background: "var(--bg-surface-elevated)",
+                            borderColor: "var(--border-subtle)"
+                          }}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1.5 font-medium">
+                              <span
+                                className="h-2 w-2 rounded-full"
+                                style={{ background: color }}
+                              />
+                              <span>{item.label}</span>
+                            </span>
+                            <span className="font-mono-num text-[11px] font-medium" style={{ color }}>
+                              {item.summary}
+                            </span>
+                          </div>
+                          <div
+                            className="mt-1 flex items-center justify-between gap-2 text-[10.5px]"
+                            style={{ color: "var(--text-secondary)" }}
+                          >
+                            <span className="leading-snug">{item.detail}</span>
+                            {item.id === "permission" && item.level === "error" && isMac && (
+                              <button
+                                type="button"
+                                onClick={() => void ipc.openScreenCaptureSettings()}
+                                className="shrink-0 font-medium"
+                                style={{ color: "var(--accent-primary)" }}
+                              >
+                                去授权 ↗
+                              </button>
+                            )}
+                            {(item.id === "primary_model" || item.id === "backup_model") &&
+                              item.level !== "ok" && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setHealthMenuOpen(false);
+                                    setNav("models");
+                                  }}
+                                  className="shrink-0 font-medium"
+                                  style={{ color: "var(--accent-primary)" }}
+                                >
+                                  配置 ↗
+                                </button>
+                              )}
+                          </div>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <div className="flex items-center justify-center gap-1.5 py-6 text-[12px]" style={{ color: "var(--text-muted)" }}>
+                      <AlertTriangle size={13} />
+                      <span>点击右上角「全链路测速」开始考前体检</span>
+                    </div>
                   )}
                 </div>
               </div>
@@ -767,7 +1163,15 @@ export default function App() {
             <BanksPage banks={banks} onBanksChanged={refreshDiagnostics} />
           )}
 
-          {nav !== "workspace" && nav !== "banks" && (
+          {nav === "models" && (
+            <ModelsPage
+              providers={providers}
+              activeRoute={activeRoute}
+              onDataChanged={refreshDiagnostics}
+            />
+          )}
+
+          {nav !== "workspace" && nav !== "banks" && nav !== "models" && (
             <div className="mx-auto flex max-w-[820px] flex-col gap-4">
               <div className="codex-card flex flex-col gap-2.5 p-6">
                 <div className="flex items-center gap-2">

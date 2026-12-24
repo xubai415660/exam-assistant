@@ -199,6 +199,145 @@ export interface LiveMatchResult {
   } | null;
 }
 
+// M3: 模型供应商、模型池、主备路由与考前体检
+export type ProviderProtocol = "openai_compatible" | "anthropic" | "gemini";
+export type ReasoningEffort = "" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh";
+export type ImageDetail = "auto" | "low" | "high";
+export type PriceCurrency = "USD" | "CNY";
+
+export interface ModelItem {
+  id: string;
+  providerId: string;
+  modelId: string;
+  displayName: string;
+  supportsVision: boolean | null;
+  visionInferred: boolean;
+  supportsReasoning: boolean;
+  contextWindow: number | null;
+  priceCurrency: PriceCurrency;
+  inputPricePerM: number | null;
+  outputPricePerM: number | null;
+  cacheReadPricePerM: number | null;
+  cacheWritePricePerM: number | null;
+  isCustom: boolean;
+  enabled: boolean;
+  lastTestedAt: number | null;
+  lastTestLatencyMs: number | null;
+}
+
+export interface ProviderItem {
+  id: string;
+  name: string;
+  presetType: string;
+  protocol: ProviderProtocol;
+  endpoint: string;
+  resolvedChatUrl: string;
+  keyringRef: string;
+  iconKey: string;
+  extraHeaders: Record<string, string>;
+  enabled: boolean;
+  sortOrder: number;
+  hasKey: boolean;
+  maskedApiKey: string;
+  models: ModelItem[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ProviderUpsertPayload {
+  id?: string;
+  name: string;
+  presetType?: string;
+  protocol: ProviderProtocol;
+  endpoint: string;
+  iconKey?: string;
+  extraHeaders?: Record<string, string>;
+  enabled?: boolean;
+  sortOrder?: number;
+}
+
+export interface ModelUpsertPayload {
+  id?: string;
+  providerId: string;
+  modelId: string;
+  displayName?: string;
+  supportsVision: boolean | null;
+  supportsReasoning?: boolean;
+  contextWindow?: number | null;
+  priceCurrency?: PriceCurrency;
+  inputPricePerM: number | null;
+  outputPricePerM: number | null;
+  cacheReadPricePerM: number | null;
+  cacheWritePricePerM: number | null;
+  isCustom?: boolean;
+  enabled?: boolean;
+}
+
+export interface RouteSlot {
+  providerId: string;
+  modelId: string;
+  reasoningEffort: ReasoningEffort;
+  imageDetail: ImageDetail;
+}
+
+export interface ActiveRouteConfig {
+  primary: RouteSlot;
+  backupEnabled: boolean;
+  backup: RouteSlot | null;
+  configVersion: number;
+}
+
+export interface ProviderMutationResponse {
+  provider: ProviderItem;
+  configVersion: number;
+}
+
+export interface ModelMutationResponse {
+  model: ModelItem;
+  configVersion: number;
+}
+
+export interface FetchModelsResult {
+  providerId: string;
+  usedUrl: string;
+  fetchedCount: number;
+  addedCount: number;
+  configVersion: number;
+  models: ModelItem[];
+}
+
+export interface VisionTestResult {
+  ok: boolean;
+  target: "primary" | "backup";
+  providerId: string;
+  providerName: string;
+  modelId: string;
+  usedUrl: string;
+  visionSupported: boolean | null;
+  paramFallback: boolean;
+  latencyMs: number;
+  reply: string;
+  visionError: string | null;
+  error: string | null;
+  usageSource: string;
+  totalTokens: number;
+}
+
+export interface HealthCheckItem {
+  id: string;
+  label: string;
+  level: "ok" | "warn" | "error" | "muted";
+  summary: string;
+  detail: string;
+  latencyMs: number | null;
+}
+
+export interface HealthCheckReport {
+  overall: "ok" | "warn" | "error";
+  checkedAt: number;
+  items: HealthCheckItem[];
+}
+
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
@@ -243,6 +382,31 @@ export const ipc = {
     pageQuestion: { pageNumber?: number; type?: string; stem: string; options: Array<{ letter: string; text: string }> },
     options?: { ocrTolerance?: boolean; resolveConflictByPriority?: boolean }
   ) => invoke<LiveMatchResult>("bank_match_live", { pageQuestion, options }),
+
+  // M3: 模型供应商、模型池、主备路由与考前体检
+  listProviders: () => invoke<ProviderItem[]>("provider_list"),
+  upsertProvider: (payload: ProviderUpsertPayload, apiKey?: string | null) =>
+    invoke<ProviderMutationResponse>("provider_upsert", {
+      payload,
+      apiKey: apiKey === undefined ? null : apiKey
+    }),
+  deleteProvider: (id: string) => invoke<number>("provider_delete", { id }),
+  revealProviderKey: (id: string) => invoke<string>("provider_reveal_key", { id }),
+  fetchProviderModels: (providerId: string) =>
+    invoke<FetchModelsResult>("provider_fetch_models", { providerId }),
+  upsertModel: (payload: ModelUpsertPayload) =>
+    invoke<ModelMutationResponse>("model_upsert", { payload }),
+  deleteModel: (id: string) => invoke<number>("model_delete", { id }),
+  getActiveRoute: () => invoke<ActiveRouteConfig>("route_get_active"),
+  setActiveRoute: (primary: RouteSlot, backupEnabled: boolean, backup: RouteSlot | null) =>
+    invoke<ActiveRouteConfig>("route_set_active", { primary, backupEnabled, backup }),
+  testRouteVision: (target: "primary" | "backup", slotOverride?: RouteSlot | null) =>
+    invoke<VisionTestResult>("route_test_vision", {
+      target,
+      slotOverride: slotOverride ?? null
+    }),
+  runHealthCheck: (testModels = true) =>
+    invoke<HealthCheckReport>("health_run_check", { testModels }),
 
   onHudState: (cb: (snap: HudStateSnapshot) => void): Promise<UnlistenFn> =>
     listen<HudStateSnapshot>("lucid:hud-state", (e) => cb(e.payload)),

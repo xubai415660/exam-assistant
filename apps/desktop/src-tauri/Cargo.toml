@@ -30,6 +30,10 @@ csv = "1"
 sha2 = "0.10"
 unicode-normalization = "0.1"
 regex = "1"
+reqwest = { version = "0.13", features = ["json", "stream"] }
+tokio = { version = "1", features = ["time", "macros", "rt-multi-thread", "net", "io-util"] }
+futures-util = "0.3"
+url = "2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.58", features = [
