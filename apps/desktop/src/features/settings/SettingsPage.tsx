@@ -262,7 +262,7 @@ export function SettingsPage({
             color: "var(--text-secondary)"
           }}
         >
-          v{diag?.appVersion || "0.1.0"} · {diag?.os || "desktop"}/{diag?.arch || "arch"}
+          v{diag?.appVersion || "3.0.0"} · {diag?.os || "desktop"}/{diag?.arch || "arch"}
         </span>
       </div>
 
