@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "知微 · Lucid",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "轻量的页面视觉解析与离线题库复习工具，支持多通道展示、历史导出与跨端实时同步。",
   "icons": {
     "16": "icons/icon16.png",

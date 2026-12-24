@@ -15,58 +15,96 @@ static void run_on_main_sync(dispatch_block_t block) {
     }
 }
 
-static BOOL lucid_return_no(id self, SEL _cmd) {
-    (void)self;
-    (void)_cmd;
-    return NO;
+static char kLucidNonActivatingWindowKey;
+
+// 剥离 Foundation KVO 运行时动态类（NSKVONotifying_*），返回真实非 KVO 基类
+static Class real_non_kvo_class(id obj) {
+    if (!obj) return Nil;
+    Class cls = [obj class];
+    while (cls && [NSStringFromClass(cls) hasPrefix:@"NSKVONotifying_"]) {
+        cls = class_getSuperclass(cls);
+    }
+    return cls;
 }
 
-static BOOL lucid_return_yes_event(id self, SEL _cmd, NSEvent *event) {
-    (void)self;
-    (void)_cmd;
-    (void)event;
-    return YES;
+// 在真实非 KVO 窗口基类上幂等安装不抢焦点转发：仅对带关联标记的 HUD 窗口返回 NO，其余窗口透传原实现
+static void install_nonactivating_window_override(Class cls, SEL sel) {
+    if (!cls) return;
+    static NSMutableSet<NSString *> *patchedWindowSelectors = nil;
+    if (!patchedWindowSelectors) {
+        patchedWindowSelectors = [NSMutableSet set];
+    }
+    NSString *key = [NSString stringWithFormat:@"%@::%@", NSStringFromClass(cls), NSStringFromSelector(sel)];
+    if ([patchedWindowSelectors containsObject:key]) return;
+    [patchedWindowSelectors addObject:key];
+
+    Method method = class_getInstanceMethod(cls, sel);
+    IMP origImp = method ? method_getImplementation(method) : NULL;
+    const char *types = method ? method_getTypeEncoding(method) : "B@:";
+
+    typedef BOOL (*OrigBoolFn)(id, SEL);
+    IMP newImp = imp_implementationWithBlock(^BOOL(id selfObj) {
+        if (objc_getAssociatedObject(selfObj, &kLucidNonActivatingWindowKey)) {
+            return NO;
+        }
+        if (origImp) {
+            return ((OrigBoolFn)origImp)(selfObj, sel);
+        }
+        return NO;
+    });
+
+    if (!class_addMethod(cls, sel, newImp, types) && method) {
+        method_setImplementation(method, newImp);
+    }
 }
 
-// 为独立防录屏浮窗动态派生不抢焦点的 NSWindow 子类（1:1 对齐 mac_receiver.swift 的 StealthPanel 语义）
+// 在真实非 KVO 视图基类上幂等安装首击透传：仅当宿主窗口为 HUD 时返回 YES，其余视图透传原实现
+static void install_first_mouse_view_override(Class cls) {
+    if (!cls) return;
+    static NSMutableSet<NSString *> *patchedViewClasses = nil;
+    if (!patchedViewClasses) {
+        patchedViewClasses = [NSMutableSet set];
+    }
+    NSString *key = NSStringFromClass(cls);
+    if ([patchedViewClasses containsObject:key]) return;
+    [patchedViewClasses addObject:key];
+
+    SEL sel = @selector(acceptsFirstMouse:);
+    Method method = class_getInstanceMethod(cls, sel);
+    IMP origImp = method ? method_getImplementation(method) : NULL;
+    const char *types = method ? method_getTypeEncoding(method) : "B@:@";
+
+    typedef BOOL (*OrigFirstMouseFn)(id, SEL, NSEvent *);
+    IMP newImp = imp_implementationWithBlock(^BOOL(id selfObj, NSEvent *event) {
+        NSView *view = (NSView *)selfObj;
+        if (view.window && objc_getAssociatedObject(view.window, &kLucidNonActivatingWindowKey)) {
+            return YES;
+        }
+        if (origImp) {
+            return ((OrigFirstMouseFn)origImp)(selfObj, sel, event);
+        }
+        return NO;
+    });
+
+    if (!class_addMethod(cls, sel, newImp, types) && method) {
+        method_setImplementation(method, newImp);
+    }
+}
+
+// 以 KVO 安全方式将独立防录屏浮窗设为不抢焦点 + 首击透传（严禁对 KVO 窗口调用 object_setClass）
 static void make_window_nonactivating(NSWindow *window) {
     if (!window) return;
-    Class baseClass = object_getClass(window);
-    NSString *baseName = NSStringFromClass(baseClass);
-    if ([baseName hasPrefix:@"LucidStealth_"]) return;
+    objc_setAssociatedObject(window, &kLucidNonActivatingWindowKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
-    NSString *subName = [NSString stringWithFormat:@"LucidStealth_%@", baseName];
-    Class subClass = objc_getClass(subName.UTF8String);
-    if (!subClass) {
-        subClass = objc_allocateClassPair(baseClass, subName.UTF8String, 0);
-        if (subClass) {
-            class_addMethod(subClass, @selector(canBecomeKeyWindow), (IMP)lucid_return_no, "B@:");
-            class_addMethod(subClass, @selector(canBecomeMainWindow), (IMP)lucid_return_no, "B@:");
-            objc_registerClassPair(subClass);
-        }
-    }
-    if (subClass) {
-        object_setClass(window, subClass);
-    }
+    Class winClass = real_non_kvo_class(window);
+    install_nonactivating_window_override(winClass, @selector(canBecomeKeyWindow));
+    install_nonactivating_window_override(winClass, @selector(canBecomeMainWindow));
 
-    // 尽量允许首击即穿透至内容视图（复制/切模式等按钮无需先激活窗口）
     NSView *contentView = window.contentView;
     if (contentView) {
-        Class viewClass = object_getClass(contentView);
-        NSString *viewName = NSStringFromClass(viewClass);
-        if (![viewName hasPrefix:@"LucidFirstMouse_"]) {
-            NSString *subViewName = [NSString stringWithFormat:@"LucidFirstMouse_%@", viewName];
-            Class subViewClass = objc_getClass(subViewName.UTF8String);
-            if (!subViewClass) {
-                subViewClass = objc_allocateClassPair(viewClass, subViewName.UTF8String, 0);
-                if (subViewClass) {
-                    class_addMethod(subViewClass, @selector(acceptsFirstMouse:), (IMP)lucid_return_yes_event, "B@:@");
-                    objc_registerClassPair(subViewClass);
-                }
-            }
-            if (subViewClass) {
-                object_setClass(contentView, subViewClass);
-            }
+        install_first_mouse_view_override(real_non_kvo_class(contentView));
+        for (NSView *sub in contentView.subviews) {
+            install_first_mouse_view_override(real_non_kvo_class(sub));
         }
     }
 }

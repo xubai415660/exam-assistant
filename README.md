@@ -10,9 +10,9 @@
 </p>
 
 <p>
-  <a href="https://github.com/xubai415660/exam-assistant/releases/tag/v3.0.0"><img src="https://img.shields.io/badge/Release-v3.0.0%20Pre--release-5b7cfa?style=flat-square" alt="Release v3.0.0 Pre-release" /></a>
-  <img src="https://img.shields.io/badge/Desktop-3.0.0%20(Tauri%20v2)-0ea5e9?style=flat-square" alt="桌面端 3.0.0 Tauri v2" />
-  <img src="https://img.shields.io/badge/Extension-3.0.0%20(MV3)-10b981?style=flat-square" alt="浏览器扩展 3.0.0 MV3" />
+  <a href="https://github.com/xubai415660/exam-assistant/releases/tag/v3.0.1"><img src="https://img.shields.io/badge/Release-v3.0.1%20Pre--release-5b7cfa?style=flat-square" alt="Release v3.0.1 Pre-release" /></a>
+  <img src="https://img.shields.io/badge/Desktop-3.0.1%20(Tauri%20v2)-0ea5e9?style=flat-square" alt="桌面端 3.0.1 Tauri v2" />
+  <img src="https://img.shields.io/badge/Extension-3.0.1%20(MV3)-10b981?style=flat-square" alt="浏览器扩展 3.0.1 MV3" />
   <img src="https://img.shields.io/badge/Android%20APK-v2.5%20Debug-34d399?style=flat-square" alt="Android APK v2.5" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-64748b?style=flat-square" alt="Apache-2.0 许可证" /></a>
 </p>
@@ -74,14 +74,14 @@
 
 ## 下载与兼容性
 
-> **交付状态说明**：以下严格区分「**源码已实现**」「**真机已验收**」与「**安装包已发布**」。当前已发布 **[`v3.0.0` Pre-release](https://github.com/xubai415660/exam-assistant/releases/tag/v3.0.0)**（含 macOS Apple Silicon 安装包、浏览器扩展 `v3.0.0` ZIP、Android `v2.5` Debug APK 与 [`SHA256SUMS.txt`](releases/SHA256SUMS.txt) 校验和）；Windows 安装包与完整双端实机验收待补齐后转正式版。
+> **交付状态说明**：以下严格区分「**源码已实现**」「**真机已验收**」与「**安装包已发布**」。当前已发布 **[`v3.0.1` Pre-release](https://github.com/xubai415660/exam-assistant/releases/tag/v3.0.1)**（含已修复 macOS 15 KVO 启动闪退的 macOS Apple Silicon 安装包、浏览器扩展 `v3.0.1` ZIP、Android `v2.5` Debug APK 与 [`SHA256SUMS.txt`](releases/SHA256SUMS.txt) 校验和）；Windows 安装包与完整双端实机验收待补齐后转正式版。
 
 | 平台 / 端 | 当前版本 | 系统 / 环境要求 | 获取方式与发布产物 | 当前状态与兼容说明 |
 | :--- | :---: | :--- | :--- | :--- |
-| **macOS 桌面端** | `3.0.0` | macOS 12+（Apple Silicon `arm64`；需按提示授予屏幕录制与辅助功能权限） | **[`Lucid-3.0.0-macos-arm64.dmg`](https://github.com/xubai415660/exam-assistant/releases/download/v3.0.0/Lucid-3.0.0-macos-arm64.dmg)**（36.92 MiB · [Release `v3.0.0`](https://github.com/xubai415660/exam-assistant/releases/tag/v3.0.0)）；Intel Mac 请源码运行 `pnpm build:desktop` | **安装包已发布（Pre-release）· 自动化门禁全绿**；当前版本未经 Apple Developer 公证，首次打开若受系统拦截请在「隐私与安全性」放行或执行 `xattr -cr "/Applications/知微 · Lucid.app"`；完整实机交互验收待闭环 |
-| **Windows 桌面端** | `3.0.0` | Windows 10 (2004+) / 11（低版本防录屏自动降级 `WDA_MONITOR` 并告警；需 WebView2） | 暂无预编译 `.exe` / `.msi` 安装包（本次在 macOS 环境发版）；请在 Windows 环境源码运行 `pnpm dev:desktop` 或 `pnpm build:desktop` 本地打包 | **源码已实现**；Windows 专属原生能力（防录屏 API、WinRT OCR、无黑框隧道与 NSIS 安装包）**尚未在 Windows 真机实测** |
-| **浏览器扩展** | `3.0.0` (MV3) | Chrome / Microsoft Edge / Brave / Opera / Vivaldi | **[`chrome-extension-v3.0.0.zip`](releases/chrome-extension-v3.0.0.zip)**（201.5 KB · 同步上传至 [Release `v3.0.0`](https://github.com/xubai415660/exam-assistant/releases/tag/v3.0.0)），或直接加载 [`apps/extension/`](apps/extension/)；历史回退包：[chrome-extension-v2.5.zip](releases/chrome-extension-v2.5.zip) | **已打包发布（含完整 M8 能力：三模式、换序核对、全量一键同步、Liquid Glass 改版，零新增权限）**；自动化单测全绿，待 Chrome / Edge 实机复验 |
-| **Android 接收端** | APK `v2.5` · Web `3.0.0` | Android 手机（支持局域网扫码或公网穿透）；MiPush 适配小米手机与手环 | **[`exam-assistant-v2.5-android-debug.apk`](releases/exam-assistant-v2.5-android-debug.apk)**（36.49 MiB · 同步上传至 [Release `v3.0.0`](https://github.com/xubai415660/exam-assistant/releases/tag/v3.0.0)）；或启动桌面端后手机浏览器直访 `18765` 内置移动 Web | **`v2.5` APK 已发布且 100% 兼容桌面内置 `18765` 扫码直连、重启免重扫、前台通知与 MiPush**；新版 Liquid Glass 移动界面已内置于 [`apps/android/web/`](apps/android/web/) 并直接作为 `18765` Mobile Web 提供；因发版机暂缺 Android Build Tools，重签新版 APK 尚未产出（详见 [05 · BUG-004](prompt/05-验收测试清单与缺陷追踪.md)） |
+| **macOS 桌面端** | `3.0.1` | macOS 12+（Apple Silicon `arm64`；需按提示授予屏幕录制与辅助功能权限） | **[`Lucid-3.0.1-macos-arm64.dmg`](https://github.com/xubai415660/exam-assistant/releases/download/v3.0.1/Lucid-3.0.1-macos-arm64.dmg)**（36.92 MiB · [Release `v3.0.1`](https://github.com/xubai415660/exam-assistant/releases/tag/v3.0.1)）；Intel Mac 请源码运行 `pnpm build:desktop` | **安装包已发布（Pre-release）· 已于 macOS 15.8.2 实机验证启动与 HUD 显隐零崩溃**；当前版本未经 Apple Developer 公证，首次打开若受系统拦截请在「隐私与安全性」放行或执行 `xattr -cr "/Applications/知微 · Lucid.app"`；完整交互验收待闭环 |
+| **Windows 桌面端** | `3.0.1` | Windows 10 (2004+) / 11（低版本防录屏自动降级 `WDA_MONITOR` 并告警；需 WebView2） | 暂无预编译 `.exe` / `.msi` 安装包（本次在 macOS 环境发版）；请在 Windows 环境源码运行 `pnpm dev:desktop` 或 `pnpm build:desktop` 本地打包 | **源码已实现**；Windows 专属原生能力（防录屏 API、WinRT OCR、无黑框隧道与 NSIS 安装包）**尚未在 Windows 真机实测** |
+| **浏览器扩展** | `3.0.1` (MV3) | Chrome / Microsoft Edge / Brave / Opera / Vivaldi | **[`chrome-extension-v3.0.1.zip`](releases/chrome-extension-v3.0.1.zip)**（201.5 KB · 同步上传至 [Release `v3.0.1`](https://github.com/xubai415660/exam-assistant/releases/tag/v3.0.1)），或直接加载 [`apps/extension/`](apps/extension/)；历史回退包：[chrome-extension-v2.5.zip](releases/chrome-extension-v2.5.zip) | **已打包发布（含完整 M8 能力：三模式、换序核对、全量一键同步、Liquid Glass 改版，零新增权限）**；自动化单测全绿，待 Chrome / Edge 实机复验 |
+| **Android 接收端** | APK `v2.5` · Web `3.0.1` | Android 手机（支持局域网扫码或公网穿透）；MiPush 适配小米手机与手环 | **[`exam-assistant-v2.5-android-debug.apk`](releases/exam-assistant-v2.5-android-debug.apk)**（36.49 MiB · 同步上传至 [Release `v3.0.1`](https://github.com/xubai415660/exam-assistant/releases/tag/v3.0.1)）；或启动桌面端后手机浏览器直访 `18765` 内置移动 Web | **`v2.5` APK 已发布且 100% 兼容桌面内置 `18765` 扫码直连、重启免重扫、前台通知与 MiPush**；新版 Liquid Glass 移动界面已内置于 [`apps/android/web/`](apps/android/web/) 并直接作为 `18765` Mobile Web 提供；因发版机暂缺 Android Build Tools，重签新版 APK 尚未产出（详见 [05 · BUG-004](prompt/05-验收测试清单与缺陷追踪.md)） |
 
 > 产物完整性校验：下载所需文件与 [`SHA256SUMS.txt`](releases/SHA256SUMS.txt) 至同一目录后，执行 `shasum -a 256 -c SHA256SUMS.txt`（macOS / Linux）或 `certutil -hashfile <文件> SHA256`（Windows）核对。
 
@@ -93,7 +93,7 @@
 
 ### 第 1 步：获取并启动桌面端
 
-- **macOS Apple Silicon（推荐，开箱即用）**：从 [GitHub Releases `v3.0.0`](https://github.com/xubai415660/exam-assistant/releases/tag/v3.0.0) 下载 `Lucid-3.0.0-macos-arm64.dmg`，将「知微 · Lucid.app」拖入「应用程序」后启动（如遇未公证拦截，终端执行 `xattr -cr "/Applications/知微 · Lucid.app"` 后重开）。
+- **macOS Apple Silicon（推荐，开箱即用）**：从 [GitHub Releases `v3.0.1`](https://github.com/xubai415660/exam-assistant/releases/tag/v3.0.1) 下载 `Lucid-3.0.1-macos-arm64.dmg`，将「知微 · Lucid.app」拖入「应用程序」后启动（如遇未公证拦截，终端执行 `xattr -cr "/Applications/知微 · Lucid.app"` 后重开）。
 - **Windows / macOS Intel / 源码运行**：确认本机已安装 Node.js 20+、`pnpm` 与 Rust / Cargo（Tauri v2 构建依赖）：
 
 ```bash
@@ -119,7 +119,7 @@ pnpm dev:desktop
 <details>
 <summary><strong>1. 加载浏览器扩展并一键全量同步（Chrome / Edge / Brave）</strong></summary>
 
-1. 保持桌面端运行，在侧栏「**多端协同**」点击 **「一键安装插件 ↗」**；或手动解压 [`chrome-extension-v3.0.0.zip`](releases/chrome-extension-v3.0.0.zip) 后打开 `chrome://extensions`（Edge 为 `edge://extensions`），开启「开发者模式」点击「加载已解压的扩展程序」选择解压目录（源码开发者可直接选择 [`apps/extension/`](apps/extension/)）。
+1. 保持桌面端运行，在侧栏「**多端协同**」点击 **「一键安装插件 ↗」**；或手动解压 [`chrome-extension-v3.0.1.zip`](releases/chrome-extension-v3.0.1.zip) 后打开 `chrome://extensions`（Edge 为 `edge://extensions`），开启「开发者模式」点击「加载已解压的扩展程序」选择解压目录（源码开发者可直接选择 [`apps/extension/`](apps/extension/)）。
 2. 点击工具栏「知微 · Lucid」图标，顶栏显示绿点「已连桌面」后点击 **「↻ 全量同步」**，即可一键对齐桌面端主/备模型、题库、手机接收地址与最近答案解析。
 3. 在弹窗首屏按场景切换 **`仅题库`**（零模型消耗 + 未命中诊断与一键补答）、**`混合·题库优先`**（默认）或 **`纯大模型`**；若需无桌面独立离线使用，请在桌面端「多端协同」二次确认切换至 `full_offline` 模式。
 
@@ -175,7 +175,7 @@ exam-assistant/
 │   └── protocol/       # 18765 / 18766 三端通信协议单一事实源
 ├── assets/brand/       # 品牌 Logo 母版与多端图标资产
 ├── scripts/            # 资源同步、扩展打包与 Android APK 重打包脚本
-├── releases/           # 扩展发布包（v3.0.0 / v2.5 备份）、Android v2.5 APK 与 SHA256SUMS.txt
+├── releases/           # 扩展发布包（v3.0.1 / 历史备份）、Android v2.5 APK 与 SHA256SUMS.txt
 └── prompt/             # 00–07 需求、设计、技术、台账、验收、ADR 与 SOP 文档
 ```
 
