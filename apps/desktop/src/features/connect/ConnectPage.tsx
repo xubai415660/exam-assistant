@@ -8,13 +8,10 @@ import {
   FolderOpen,
   KeyRound,
   Lock,
-  Radio,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
-  Smartphone,
-  Trash2,
-  Wifi
+  Trash2
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
@@ -24,13 +21,16 @@ import {
   type BridgeHandshakeEvent,
   type BridgeStatusSnapshot,
   type BridgeSyncMode,
-  type BrowserDetectionResult
+  type BrowserDetectionResult,
+  type ReceiverPairingSnapshot
 } from "../../lib/ipc";
+import { AdvancedEcoDrawer, AndroidReceiverCard } from "./AndroidReceiverCard";
 import { InstallExtensionModal } from "./InstallExtensionModal";
 
 interface ConnectPageProps {
   bridgeStatus: BridgeStatusSnapshot | null;
   browsers: BrowserDetectionResult | null;
+  receiverStatus: ReceiverPairingSnapshot | null;
   activeRoute: ActiveRouteConfig | null;
   enabledBanksCount: number;
   latestHandshake: BridgeHandshakeEvent | null;
@@ -51,6 +51,7 @@ function formatRelativeTime(ts: number | null): string {
 export function ConnectPage({
   bridgeStatus,
   browsers,
+  receiverStatus,
   activeRoute,
   enabledBanksCount,
   latestHandshake,
@@ -217,8 +218,27 @@ export function ConnectPage({
                   : "var(--semantic-danger)"
               }}
             >
-              127.0.0.1:{bridgeStatus?.port ?? 18766}{" "}
+              插件桥接 :{bridgeStatus?.port ?? 18766}{" "}
               {bridgeStatus?.running ? "运行中" : "未启动"}
+            </span>
+            <span
+              className="rounded-full border px-2 py-0.5 font-mono-num text-[11px] font-medium"
+              style={{
+                background: receiverStatus?.running
+                  ? "var(--semantic-success-soft)"
+                  : "var(--semantic-danger-soft)",
+                borderColor: "transparent",
+                color: receiverStatus?.running
+                  ? "var(--semantic-success)"
+                  : "var(--semantic-danger)"
+              }}
+            >
+              手机接收 :{receiverStatus?.port ?? 18765}{" "}
+              {receiverStatus?.running
+                ? (receiverStatus.onlineClients > 0
+                    ? `已连 ${receiverStatus.onlineClients} 台`
+                    : "待扫码")
+                : "未启动"}
             </span>
             <span
               className="rounded-full border px-2 py-0.5 font-mono-num text-[11px]"
@@ -723,87 +743,20 @@ export function ConnectPage({
           </div>
         </section>
 
-        {/* 右卡：安卓客户端与局域网推送（M6-B 占位预告，占 5 列） */}
-        <section className="codex-card flex flex-col justify-between gap-4 p-5 lg:col-span-5">
-          <div className="space-y-4">
-            <div className="flex items-center gap-3">
-              <div
-                className="flex h-10 w-10 items-center justify-center rounded-xl"
-                style={{
-                  background: "var(--bg-surface-elevated)",
-                  color: "var(--text-secondary)"
-                }}
-              >
-                <Smartphone size={20} />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="text-[15px] font-semibold">安卓客户端 & 手机端推送</h2>
-                  <span
-                    className="rounded-full px-2 py-0.5 font-mono-num text-[10px] font-semibold"
-                    style={{
-                      background: "var(--accent-soft)",
-                      color: "var(--accent-primary)"
-                    }}
-                  >
-                    M6-B 即将上线
-                  </span>
-                </div>
-                <p className="mt-0.5 text-[12px]" style={{ color: "var(--text-secondary)" }}>
-                  原生内置 0.0.0.0:18765 接收服务，彻底告别终端脚本
-                </p>
-              </div>
-            </div>
-
-            <div
-              className="space-y-2.5 rounded-xl border p-4 text-[12px]"
-              style={{
-                background: "var(--bg-surface-elevated)",
-                borderColor: "var(--border-subtle)"
-              }}
-            >
-              <div className="flex items-start gap-2.5">
-                <Wifi size={15} className="mt-0.5 shrink-0" style={{ color: "var(--accent-primary)" }} />
-                <div>
-                  <div className="font-semibold">智能局域网网卡识别 + 一键扫码配对</div>
-                  <p className="mt-0.5 text-[11.5px]" style={{ color: "var(--text-secondary)" }}>
-                    自动过滤 Clash/TUN、Docker、WSL 等虚拟网卡，生成与现有 v2.5 Android APK 100% 兼容的双模式配对二维码。
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-start gap-2.5">
-                <Radio size={15} className="mt-0.5 shrink-0" style={{ color: "var(--accent-primary)" }} />
-                <div>
-                  <div className="font-semibold">Cloudflare 公网隧道 & 小米息屏推送</div>
-                  <p className="mt-0.5 text-[11.5px]" style={{ color: "var(--text-secondary)" }}>
-                    桌面端进程内托管 cloudflared 隧道（关闭即回收零孤儿进程），并支持将小米 AppSecret 存入系统钥匙串实现锁屏弹窗。
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-start gap-2.5">
-                <Smartphone size={15} className="mt-0.5 shrink-0" style={{ color: "var(--accent-primary)" }} />
-                <div>
-                  <div className="font-semibold">局域网直下 Android APK</div>
-                  <p className="mt-0.5 text-[11.5px]" style={{ color: "var(--text-secondary)" }}>
-                    桌面端内置最新 v2.5 APK，手机扫码即可直接下载安装并自动填入局域网/公网双地址与安全口令。
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div
-            className="rounded-xl border px-3.5 py-2.5 text-[11.5px]"
-            style={{
-              background: "var(--bg-surface-elevated)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-muted)"
-            }}
-          >
-            当前 M6-A 已打通本机 18766 安全桥接与浏览器扩展同步；下一步 M6-B 将在同一页面点亮右侧安卓扫码卡片。
-          </div>
-        </section>
+        {/* 右卡：安卓 APK / 手机免终端接收（M6-B 完整交付，占 5 列） */}
+        <AndroidReceiverCard
+          receiver={receiverStatus}
+          onRefresh={onRefreshBridge}
+          onToast={showToast}
+        />
       </div>
+
+      {/* 底部折叠抽屉：Cloudflared 公网穿透 + MiPush 钥匙串表单 */}
+      <AdvancedEcoDrawer
+        receiver={receiverStatus}
+        onRefresh={onRefreshBridge}
+        onToast={showToast}
+      />
 
       {/* 3 步跟随式安装引导 Modal */}
       <InstallExtensionModal

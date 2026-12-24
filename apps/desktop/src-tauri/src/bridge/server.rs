@@ -140,6 +140,22 @@ impl BridgeAppState {
                 let _ = show_hud(app, &win_ctrl);
             }
             let _ = app.emit("lucid:hud-payload", payload);
+            if let Some(receiver) =
+                app.try_state::<std::sync::Arc<crate::receiver::ReceiverService>>()
+            {
+                receiver.publish_answer(crate::receiver::IncomingAnswerPayload {
+                    status: Some(payload.status.clone()),
+                    answer: Some(payload.answer.clone()),
+                    qtype: Some(payload.qtype.clone()),
+                    reason: Some(payload.reason.clone()),
+                    question: Some(payload.question.clone()),
+                    label: Some(payload.source_label.clone()),
+                    model: Some(payload.model.clone()),
+                    timestamp: Some(payload.timestamp),
+                    request_id: payload.record_id.clone(),
+                    ..Default::default()
+                });
+            }
         }
     }
 

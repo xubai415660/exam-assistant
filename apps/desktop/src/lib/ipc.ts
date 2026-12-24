@@ -777,6 +777,84 @@ export interface BridgeHandshakeEvent {
   enabledBankCount: number;
 }
 
+// === M6-B: 内置零终端 18765 安卓/手机接收服务 ===
+
+export interface LanInterfaceItem {
+  name: string;
+  ip: string;
+  label: string;
+  isPreferred: boolean;
+}
+
+export interface LanDiscoveryResult {
+  recommendedIp: string;
+  interfaces: LanInterfaceItem[];
+  skippedVirtual: string[];
+}
+
+export interface TunnelStatusSnapshot {
+  binaryFound: boolean;
+  binaryPath: string;
+  enabled: boolean;
+  status: "stopped" | "starting" | "connected" | "error" | string;
+  protocol: "auto" | "http2" | "quic" | string;
+  publicUrl: string;
+  lastError: string;
+}
+
+export interface MiPushStoredConfig {
+  enabled: boolean;
+  regId: string;
+  channelId: string;
+  templateId: string;
+}
+
+export interface MiPushConfigView extends MiPushStoredConfig {
+  hasSecret: boolean;
+  maskedSecret: string;
+  configured: boolean;
+}
+
+export interface MiPushSendResult {
+  status: string;
+  traceId: string;
+  receiptId: string;
+  detail: string;
+}
+
+export interface ReceiverPairingSnapshot {
+  running: boolean;
+  autoStart: boolean;
+  port: number;
+  bindError: string | null;
+  lanIp: string;
+  lanUrl: string;
+  publicUrl: string;
+  token: string;
+  qrContent: string;
+  apkDownloadUrl: string;
+  apkAvailable: boolean;
+  pairJson: string;
+  onlineClients: number;
+  lastClientSeenAt: number | null;
+  interfaces: LanInterfaceItem[];
+  skippedVirtual: string[];
+  tunnel: TunnelStatusSnapshot;
+  mipush: MiPushConfigView;
+}
+
+export interface ReceiverClientsChangedEvent {
+  onlineClients: number;
+  lastClientSeenAt: number | null;
+}
+
+export interface ReceiverTestPushResult {
+  ok: boolean;
+  seq: number;
+  onlineClients: number;
+  mipush: MiPushSendResult | null;
+}
+
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
@@ -945,6 +1023,31 @@ export const ipc = {
       browserId: browserId ?? null
     }),
 
+  // M6-B: 内置 18765 安卓接收服务、网卡、隧道与 MiPush
+  getReceiverPairing: () => invoke<ReceiverPairingSnapshot>("receiver_get_pairing"),
+  toggleReceiver: (enabled: boolean) =>
+    invoke<ReceiverPairingSnapshot>("receiver_toggle", { enabled }),
+  setReceiverAutoStart: (enabled: boolean) =>
+    invoke<ReceiverPairingSnapshot>("receiver_set_auto_start", { enabled }),
+  setReceiverPort: (port: number) =>
+    invoke<ReceiverPairingSnapshot>("receiver_set_port", { port }),
+  rotateReceiverToken: () => invoke<ReceiverPairingSnapshot>("receiver_rotate_token"),
+  listReceiverInterfaces: () => invoke<LanDiscoveryResult>("receiver_list_interfaces"),
+  setReceiverInterface: (ip: string) =>
+    invoke<ReceiverPairingSnapshot>("receiver_set_interface", { ip }),
+  toggleReceiverTunnel: (enabled: boolean, protocol?: string) =>
+    invoke<TunnelStatusSnapshot>("receiver_toggle_tunnel", {
+      enabled,
+      protocol: protocol ?? null
+    }),
+  sendReceiverTest: () => invoke<ReceiverTestPushResult>("receiver_send_test"),
+  saveReceiverMiPush: (payload: MiPushStoredConfig, appSecret?: string | null) =>
+    invoke<MiPushConfigView>("receiver_save_mipush", {
+      payload,
+      appSecret: appSecret === undefined ? null : appSecret
+    }),
+  copyReceiverPairJson: () => invoke<string>("receiver_copy_pair_json"),
+
   onHudState: (cb: (snap: HudStateSnapshot) => void): Promise<UnlistenFn> =>
     listen<HudStateSnapshot>("lucid:hud-state", (e) => cb(e.payload)),
   onHudPayload: (cb: (payload: HudDisplayPayload) => void): Promise<UnlistenFn> =>
@@ -966,5 +1069,13 @@ export const ipc = {
   onBridgeStatusChanged: (cb: (snap: BridgeStatusSnapshot) => void): Promise<UnlistenFn> =>
     listen<BridgeStatusSnapshot>("bridge:status_changed", (e) => cb(e.payload)),
   onBridgeHandshakeDone: (cb: (ev: BridgeHandshakeEvent) => void): Promise<UnlistenFn> =>
-    listen<BridgeHandshakeEvent>("bridge:handshake_done", (e) => cb(e.payload))
+    listen<BridgeHandshakeEvent>("bridge:handshake_done", (e) => cb(e.payload)),
+  onReceiverPairingUpdated: (cb: (snap: ReceiverPairingSnapshot) => void): Promise<UnlistenFn> =>
+    listen<ReceiverPairingSnapshot>("receiver:pairing_updated", (e) => cb(e.payload)),
+  onReceiverClientsChanged: (cb: (ev: ReceiverClientsChangedEvent) => void): Promise<UnlistenFn> =>
+    listen<ReceiverClientsChangedEvent>("receiver:clients_changed", (e) => cb(e.payload)),
+  onOpenAndroidQr: (cb: () => void): Promise<UnlistenFn> =>
+    listen("lucid:open-android-qr", () => cb()),
+  onNavigateRequest: (cb: (nav: string) => void): Promise<UnlistenFn> =>
+    listen<string>("lucid:navigate", (e) => cb(e.payload))
 };

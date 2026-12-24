@@ -15,11 +15,14 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  QrCode,
   Radio,
   RefreshCw,
+  Send,
   Settings,
   Shield,
   ShieldAlert,
+  Smartphone,
   Sparkles,
   Stethoscope,
   Sun,
@@ -37,6 +40,7 @@ import {
   type HealthCheckReport,
   type ProviderItem,
   type ReasoningEffort,
+  type ReceiverPairingSnapshot,
   type SolveChunkEvent,
   type SolveRecordSummary,
   type SolveStatusEvent,
@@ -46,7 +50,9 @@ import {
 } from "./lib/ipc";
 import { applyDocumentTheme, watchSystemTheme } from "./lib/theme";
 import { BanksPage } from "./features/banks/BanksPage";
+import { AndroidQrModal } from "./features/connect/AndroidQrModal";
 import { ConnectPage } from "./features/connect/ConnectPage";
+import { QrCodeSvg } from "./features/connect/QrCodeSvg";
 import { HistoryPage } from "./features/history/HistoryPage";
 import { ModelsPage } from "./features/models/ModelsPage";
 import { EFFORT_OPTIONS, effortLabel } from "./features/models/helpers";
@@ -92,8 +98,11 @@ export default function App() {
   const [healthBusy, setHealthBusy] = useState(false);
   const [bridgeStatus, setBridgeStatus] = useState<BridgeStatusSnapshot | null>(null);
   const [browsers, setBrowsers] = useState<BrowserDetectionResult | null>(null);
+  const [receiverStatus, setReceiverStatus] = useState<ReceiverPairingSnapshot | null>(null);
   const [latestHandshake, setLatestHandshake] = useState<BridgeHandshakeEvent | null>(null);
   const [installModalOpen, setInstallModalOpen] = useState(false);
+  const [androidQrModalOpen, setAndroidQrModalOpen] = useState(false);
+  const [topbarQrTab, setTopbarQrTab] = useState<"pair" | "apk">("pair");
 
   const isMac = useMemo(
     () => (diag?.os ?? (navigator.platform.toLowerCase().includes("mac") ? "macos" : "windows")) === "macos",
@@ -125,12 +134,14 @@ export default function App() {
   const refreshBridge = async () => {
     if (!isTauriRuntime()) return;
     try {
-      const [status, detected] = await Promise.all([
+      const [status, detected, receiverSnap] = await Promise.all([
         ipc.getBridgeStatus(),
-        ipc.detectBrowsers()
+        ipc.detectBrowsers(),
+        ipc.getReceiverPairing()
       ]);
       setBridgeStatus(status);
       setBrowsers(detected);
+      setReceiverStatus(receiverSnap);
     } catch {
       // ignore during preview
     }
@@ -139,17 +150,27 @@ export default function App() {
   const refreshDiagnostics = async () => {
     if (!isTauriRuntime()) return;
     try {
-      const [next, bankList, providerList, routeCfg, watchSnap, historyPage, bridgeSnap, browserRes] =
-        await Promise.all([
-          ipc.getDiagnostics(),
-          ipc.listBanks(),
-          ipc.listProviders(),
-          ipc.getActiveRoute(),
-          ipc.getWatchState(),
-          ipc.listHistory({}, 0, 12),
-          ipc.getBridgeStatus(),
-          ipc.detectBrowsers()
-        ]);
+      const [
+        next,
+        bankList,
+        providerList,
+        routeCfg,
+        watchSnap,
+        historyPage,
+        bridgeSnap,
+        browserRes,
+        receiverSnap
+      ] = await Promise.all([
+        ipc.getDiagnostics(),
+        ipc.listBanks(),
+        ipc.listProviders(),
+        ipc.getActiveRoute(),
+        ipc.getWatchState(),
+        ipc.listHistory({}, 0, 12),
+        ipc.getBridgeStatus(),
+        ipc.detectBrowsers(),
+        ipc.getReceiverPairing()
+      ]);
       setDiag(next);
       setBanks(bankList);
       setProviders(providerList);
@@ -159,6 +180,7 @@ export default function App() {
       setTotalHistoryCount(historyPage.total);
       setBridgeStatus(bridgeSnap);
       setBrowsers(browserRes);
+      setReceiverStatus(receiverSnap);
       setHistoryRefreshSignal((v) => v + 1);
       setDiagError("");
       const savedTheme = next.hud.themeMode || "system";
@@ -375,6 +397,31 @@ export default function App() {
         void refreshBridge();
       })
     );
+    bind(ipc.onReceiverPairingUpdated((snap) => setReceiverStatus(snap)));
+    bind(
+      ipc.onReceiverClientsChanged((ev) => {
+        setReceiverStatus((prev) =>
+          prev
+            ? {
+                ...prev,
+                onlineClients: ev.onlineClients,
+                lastClientSeenAt: ev.lastClientSeenAt
+              }
+            : prev
+        );
+      })
+    );
+    bind(
+      ipc.onOpenAndroidQr(() => {
+        void refreshBridge();
+        setAndroidQrModalOpen(true);
+      })
+    );
+    bind(
+      ipc.onNavigateRequest((target) => {
+        if (target === "connect") setNav("connect");
+      })
+    );
 
     return () => {
       stopWatch();
@@ -485,7 +532,7 @@ export default function App() {
                 color: "var(--accent-primary)"
               }}
             >
-              M6-A Desktop
+              M6 Desktop
             </span>
           </div>
         </div>
@@ -716,7 +763,7 @@ export default function App() {
             )}
           </div>
 
-          {/* 全局多端协同微胶囊（18766 扩展桥接状态） */}
+          {/* 全局多端协同微胶囊（18766 插件 + 18765 手机就地亮码浮层，不打断当前页面） */}
           <div className="relative">
             <button
               type="button"
@@ -724,36 +771,41 @@ export default function App() {
               className="flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-medium transition-colors"
               style={{
                 background:
-                  (bridgeStatus?.onlineCount ?? 0) > 0
+                  (bridgeStatus?.onlineCount ?? 0) > 0 || (receiverStatus?.onlineClients ?? 0) > 0
                     ? "var(--semantic-success-soft)"
                     : "var(--bg-surface-elevated)",
                 borderColor: "var(--border-subtle)",
                 color:
-                  (bridgeStatus?.onlineCount ?? 0) > 0
+                  (bridgeStatus?.onlineCount ?? 0) > 0 || (receiverStatus?.onlineClients ?? 0) > 0
                     ? "var(--semantic-success)"
                     : "var(--text-secondary)"
               }}
-              title="浏览器插件协同状态（127.0.0.1:18766）"
+              title="多端协同：点击就地展开安卓扫码二维码与插件同步状态"
             >
-              <ArrowLeftRight size={11.5} />
-              <span className="hidden lg:inline">
-                {(bridgeStatus?.onlineCount ?? 0) > 0
-                  ? `插件已同步 (${bridgeStatus?.onlineCount})`
-                  : "插件未连"}
+              <QrCode size={11.5} />
+              <span className="hidden lg:inline font-mono-num">
+                {(receiverStatus?.onlineClients ?? 0) > 0
+                  ? `手机 ${receiverStatus?.onlineClients} 台`
+                  : (bridgeStatus?.onlineCount ?? 0) > 0
+                    ? `插件 ${bridgeStatus?.onlineCount}`
+                    : "扫码 / 插件"}
               </span>
               <ChevronDown size={10.5} />
             </button>
 
             {connectMenuOpen && (
               <div
-                className="glass-hud absolute right-0 top-[34px] z-40 w-[290px] rounded-xl p-3"
+                className="glass-hud absolute right-0 top-[34px] z-40 w-[328px] rounded-2xl p-3.5"
                 style={{ background: "var(--bg-surface)" }}
               >
                 <div
                   className="flex items-center justify-between border-b pb-2 text-[11.5px] font-semibold"
                   style={{ borderColor: "var(--border-subtle)" }}
                 >
-                  <span>浏览器插件协同 (18766)</span>
+                  <span className="flex items-center gap-1.5">
+                    <Smartphone size={13} style={{ color: "var(--accent-primary)" }} />
+                    <span>手机扫码直连 & 插件协同</span>
+                  </span>
                   <button
                     type="button"
                     onClick={() => {
@@ -766,34 +818,124 @@ export default function App() {
                   </button>
                 </div>
 
-                <div className="mt-2 space-y-1.5 text-[11.5px]">
-                  <div className="flex items-center justify-between">
-                    <span style={{ color: "var(--text-muted)" }}>桥接服务</span>
+                {/* 就地液态玻璃二维码（无需切页） */}
+                <div
+                  className="mt-2.5 flex flex-col items-center gap-2 rounded-xl border p-3"
+                  style={{
+                    background: "var(--bg-surface-elevated)",
+                    borderColor: "var(--border-subtle)"
+                  }}
+                >
+                  <div className="flex w-full items-center justify-between text-[11px]">
                     <span
-                      className="font-mono-num font-medium"
+                      className="font-mono-num font-semibold"
                       style={{
-                        color: bridgeStatus?.running
-                          ? "var(--semantic-success)"
-                          : "var(--semantic-danger)"
+                        color:
+                          (receiverStatus?.onlineClients ?? 0) > 0
+                            ? "var(--semantic-success)"
+                            : "var(--text-secondary)"
                       }}
                     >
-                      {bridgeStatus?.running ? "127.0.0.1:18766 正常" : "未启动"}
+                      {(receiverStatus?.onlineClients ?? 0) > 0
+                        ? `● 已连接 ${receiverStatus?.onlineClients} 台手机`
+                        : receiverStatus?.running
+                          ? `● :${receiverStatus.port} 等待扫码`
+                          : "○ 接收服务未启动"}
                     </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setTopbarQrTab("pair")}
+                        className="rounded px-1.5 py-0.5 text-[10.5px] font-medium"
+                        style={{
+                          background:
+                            topbarQrTab === "pair" ? "var(--accent-soft)" : "transparent",
+                          color:
+                            topbarQrTab === "pair"
+                              ? "var(--accent-primary)"
+                              : "var(--text-muted)"
+                        }}
+                      >
+                        扫码配对
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTopbarQrTab("apk")}
+                        className="rounded px-1.5 py-0.5 text-[10.5px] font-medium"
+                        style={{
+                          background:
+                            topbarQrTab === "apk" ? "var(--accent-soft)" : "transparent",
+                          color:
+                            topbarQrTab === "apk"
+                              ? "var(--accent-primary)"
+                              : "var(--text-muted)"
+                        }}
+                      >
+                        下载 APK
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex items-center justify-between">
-                    <span style={{ color: "var(--text-muted)" }}>在线扩展 / 模式</span>
-                    <span className="font-mono-num font-medium">
-                      {bridgeStatus?.onlineCount ?? 0} 个 ·{" "}
-                      {bridgeStatus?.syncMode === "full_offline" ? "完整离线" : "桌面代理"}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span style={{ color: "var(--text-muted)" }}>配置版本</span>
-                    <span className="font-mono-num">v{bridgeStatus?.configVersion ?? 1}</span>
+
+                  <QrCodeSvg
+                    value={
+                      topbarQrTab === "apk"
+                        ? receiverStatus?.apkDownloadUrl || ""
+                        : receiverStatus?.qrContent || ""
+                    }
+                    size={162}
+                  />
+
+                  <div className="flex w-full items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={!receiverStatus?.running}
+                      onClick={() => void ipc.sendReceiverTest()}
+                      className="flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-white disabled:opacity-50"
+                      style={{ background: "var(--accent-primary)" }}
+                    >
+                      <Send size={11} />
+                      <span>测试推送</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConnectMenuOpen(false);
+                        setAndroidQrModalOpen(true);
+                      }}
+                      className="rounded-lg border px-2 py-1 text-[11px] font-medium"
+                      style={{
+                        background: "var(--bg-surface)",
+                        borderColor: "var(--border-strong)"
+                      }}
+                    >
+                      放大码
+                    </button>
                   </div>
                 </div>
 
-                <div className="mt-3 flex items-center gap-1.5">
+                {/* 插件 18766 摘要行 */}
+                <div
+                  className="mt-2.5 flex items-center justify-between border-t pt-2 text-[11.5px]"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <div>
+                    <div className="font-medium">
+                      浏览器插件：
+                      <span
+                        className="font-mono-num"
+                        style={{
+                          color:
+                            (bridgeStatus?.onlineCount ?? 0) > 0
+                              ? "var(--semantic-success)"
+                              : "var(--text-muted)"
+                        }}
+                      >
+                        {(bridgeStatus?.onlineCount ?? 0) > 0
+                          ? `在线 ${bridgeStatus?.onlineCount} 个 (v${bridgeStatus?.configVersion ?? 1})`
+                          : "未连接"}
+                      </span>
+                    </div>
+                  </div>
                   {(bridgeStatus?.onlineCount ?? 0) > 0 ? (
                     <button
                       type="button"
@@ -801,11 +943,14 @@ export default function App() {
                         void ipc.syncBridgeNow().then(setBridgeStatus);
                         setConnectMenuOpen(false);
                       }}
-                      className="flex flex-1 items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-[11.5px] font-semibold text-white"
-                      style={{ background: "var(--accent-primary)" }}
+                      className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold"
+                      style={{
+                        background: "var(--accent-soft)",
+                        color: "var(--accent-primary)"
+                      }}
                     >
-                      <RefreshCw size={11.5} />
-                      <span>立即同步</span>
+                      <RefreshCw size={11} />
+                      <span>同步</span>
                     </button>
                   ) : (
                     <button
@@ -815,11 +960,14 @@ export default function App() {
                         setNav("connect");
                         setInstallModalOpen(true);
                       }}
-                      className="flex flex-1 items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-[11.5px] font-semibold text-white"
-                      style={{ background: "var(--accent-primary)" }}
+                      className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold"
+                      style={{
+                        background: "var(--accent-soft)",
+                        color: "var(--accent-primary)"
+                      }}
                     >
-                      <ExternalLink size={11.5} />
-                      <span>一键安装插件 ↗</span>
+                      <ExternalLink size={11} />
+                      <span>装插件</span>
                     </button>
                   )}
                 </div>
@@ -1078,13 +1226,15 @@ export default function App() {
           <nav className="flex flex-col gap-1">
             {NAV_ITEMS.map(({ key, label, badge, icon: Icon }) => {
               const active = nav === key;
+              const totalConnected =
+                (bridgeStatus?.onlineCount ?? 0) + (receiverStatus?.onlineClients ?? 0);
               const dynBadge =
                 key === "banks"
                   ? `${banks.length}`
                   : key === "history"
                     ? `${totalHistoryCount}`
-                    : key === "connect" && (bridgeStatus?.onlineCount ?? 0) > 0
-                      ? `${bridgeStatus?.onlineCount}在线`
+                    : key === "connect" && totalConnected > 0
+                      ? `${totalConnected}在线`
                       : badge;
               return (
                 <button
@@ -1230,6 +1380,7 @@ export default function App() {
             <ConnectPage
               bridgeStatus={bridgeStatus}
               browsers={browsers}
+              receiverStatus={receiverStatus}
               activeRoute={activeRoute}
               enabledBanksCount={enabledBanksCount}
               latestHandshake={latestHandshake}
@@ -1249,22 +1400,31 @@ export default function App() {
                   </h2>
                 </div>
                 <p className="text-[13px] leading-relaxed" style={{ color: "var(--text-secondary)" }}>
-                  M1–M6-A 阶段已完成底座、本地题库中心、模型路由与流式容灾、三级识题流水线、防录屏 HUD 闭环、CC Switch 用量面板及浏览器插件 18766 安全配置桥接。后续模块按{" "}
+                  M1–M6 阶段已完成桌面底座、本地题库中心、模型路由与流式容灾、三级识题流水线、防录屏 HUD、CC Switch 用量面板、浏览器插件 18766 安全桥接及内置零终端 18765 安卓扫码推送。下一阶段按{" "}
                   <code className="font-mono-num">prompt/03-Tech-开发文档.md</code> 继续点亮：
                 </p>
                 <div className="mt-1 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <RoadmapPill stage="M6-B" title="免终端安卓 18765 推送" desc="局域网网卡识别、APK 直下、扫码配对、Cloudflare 隧道与小米推送" />
                   <RoadmapPill stage="M7" title="数据备份与打磨发布" desc="全量加密导出/迁移、自动体检完善与双端安装包发布" />
+                  <RoadmapPill stage="v1.0" title="持续演进" desc="三端长期体验打磨、快捷键自定义与多设备协同优化" />
                 </div>
                 <div className="mt-2 flex items-center gap-2 text-[12px]" style={{ color: "var(--text-muted)" }}>
                   <Activity size={13} />
-                  <span>当前已就绪：Stealth HUD · 跨屏框选 · 三级识题 · 本地题库 · 主备容灾 · 用量热力图 · 18766 插件协同</span>
+                  <span>当前已就绪：Stealth HUD · 三级识题 · 本地题库 · 主备容灾 · 用量热力图 · 插件 18766 · 安卓 18765</span>
                 </div>
               </div>
             </div>
           )}
         </main>
       </div>
+
+      {/* 系统托盘「显示安卓配对二维码」及快速放大亮码弹层 */}
+      <AndroidQrModal
+        open={androidQrModalOpen}
+        onClose={() => setAndroidQrModalOpen(false)}
+        receiver={receiverStatus}
+        onRefresh={refreshBridge}
+        onOpenConnectPage={() => setNav("connect")}
+      />
     </div>
   );
 }

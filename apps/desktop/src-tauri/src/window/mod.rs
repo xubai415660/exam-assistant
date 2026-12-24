@@ -488,6 +488,23 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let boss_item = MenuItem::with_id(app, "tray_boss", "一键老板键（隐身/恢复）", true, None::<&str>)
         .map_err(|e| e.to_string())?;
+    let sep1 = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
+    let show_android_qr = MenuItem::with_id(
+        app,
+        "tray_show_android_qr",
+        "显示安卓配对二维码",
+        true,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    let open_connect = MenuItem::with_id(
+        app,
+        "tray_open_connect",
+        "多端协同（插件与手机）",
+        true,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
     let sep = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
     let quit_item = MenuItem::with_id(app, "tray_quit", "退出 知微 · Lucid", true, None::<&str>)
         .map_err(|e| e.to_string())?;
@@ -502,6 +519,9 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
             &toggle_hud_item,
             &toggle_protect,
             &boss_item,
+            &sep1,
+            &show_android_qr,
+            &open_connect,
             &sep,
             &quit_item,
         ],
@@ -538,7 +558,23 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
                 "tray_boss" => {
                     let _ = toggle_boss_key(app, &ctrl);
                 }
-                "tray_quit" => app.exit(0),
+                "tray_show_android_qr" => {
+                    show_main_window(app, &ctrl);
+                    let _ = app.emit("lucid:open-android-qr", ());
+                }
+                "tray_open_connect" => {
+                    show_main_window(app, &ctrl);
+                    let _ = app.emit("lucid:navigate", "connect");
+                }
+                "tray_quit" => {
+                    if let Some(receiver) =
+                        app.try_state::<std::sync::Arc<crate::receiver::ReceiverService>>()
+                    {
+                        receiver.tunnel.stop_sync();
+                        receiver.stop_server_and_disconnect();
+                    }
+                    app.exit(0);
+                }
                 _ => {}
             }
         })

@@ -949,6 +949,21 @@ fn emit_pipeline_event_to_app(app: &AppHandle, solve_svc: &SolveService, ev: Pip
                 return;
             }
             let _ = app.emit("solve:status", &s);
+            if matches!(s.stage.as_str(), "capturing" | "model") {
+                if let Some(receiver) =
+                    app.try_state::<std::sync::Arc<crate::receiver::ReceiverService>>()
+                {
+                    receiver.publish_answer(crate::receiver::IncomingAnswerPayload {
+                        status: Some("loading".to_string()),
+                        answer: Some("···".to_string()),
+                        qtype: Some(s.message.clone()),
+                        model: Some(s.model.clone()),
+                        request_id: Some(format!("desk-{}", s.request_id)),
+                        timestamp: Some(Utc::now().timestamp_millis()),
+                        ..Default::default()
+                    });
+                }
+            }
         }
         PipelineEvent::Chunk(c) => {
             if !solve_svc.is_latest(c.request_id) {
@@ -962,6 +977,23 @@ fn emit_pipeline_event_to_app(app: &AppHandle, solve_svc: &SolveService, ev: Pip
             }
             let _ = app.emit("solve:done", &d);
             let _ = app.emit("lucid:hud-payload", &d.hud_payload);
+            if let Some(receiver) =
+                app.try_state::<std::sync::Arc<crate::receiver::ReceiverService>>()
+            {
+                let h = &d.hud_payload;
+                receiver.publish_answer(crate::receiver::IncomingAnswerPayload {
+                    status: Some("done".to_string()),
+                    answer: Some(h.answer.clone()),
+                    qtype: Some(h.qtype.clone()),
+                    reason: Some(h.reason.clone()),
+                    question: Some(h.question.clone()),
+                    label: Some(h.source_label.clone()),
+                    model: Some(h.model.clone()),
+                    timestamp: Some(h.timestamp),
+                    request_id: Some(format!("desk-{}", d.request_id)),
+                    ..Default::default()
+                });
+            }
         }
         PipelineEvent::Error(e) => {
             if !solve_svc.is_latest(e.request_id) {
@@ -983,6 +1015,19 @@ fn emit_pipeline_event_to_app(app: &AppHandle, solve_svc: &SolveService, ev: Pip
                 used_backup: Some(false),
             };
             let _ = app.emit("lucid:hud-payload", &err_hud);
+            if let Some(receiver) =
+                app.try_state::<std::sync::Arc<crate::receiver::ReceiverService>>()
+            {
+                receiver.publish_answer(crate::receiver::IncomingAnswerPayload {
+                    status: Some("error".to_string()),
+                    answer: Some("识题失败".to_string()),
+                    qtype: Some("异常".to_string()),
+                    reason: Some(e.error.clone()),
+                    timestamp: Some(err_hud.timestamp),
+                    request_id: Some(format!("desk-{}", e.request_id)),
+                    ..Default::default()
+                });
+            }
         }
     }
 }

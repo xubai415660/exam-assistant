@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-scale="standard">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0E1015" id="lucidThemeColorMeta">
+  <meta name="referrer" content="no-referrer">
+  <meta name="exam-assistant-receiver" content="1">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="./app.webmanifest">
+  <link rel="icon" href="./icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="stylesheet" href="./app.css">
+  <title>知微 · Lucid 考题实时接收</title>
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <img class="brand-logo" src="./icon-192.png" alt="知微" width="24" height="24">
+        <span class="brand-title">知微 · Lucid</span>
+        <span class="brand-ver">v2.5</span>
+      </div>
+      <div class="header-status">
+        <span class="status-pill" id="extAutoPill" title="由电脑端同步，只读展示">
+          <span class="dot muted" id="extAutoDot"></span>
+          <span id="extAutoTxt">自动识别：待同步</span>
+        </span>
+        <button id="connectionButton" class="status-pill connection" data-state="idle" type="button">
+          <span class="dot muted" id="connectionDot" aria-hidden="true"></span>
+          <span id="connectionStatus" aria-live="polite">等待配对</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace" id="workspaceRoot" data-mobile="live">
+    <div class="live-column">
+      <section class="panel view-section mobile-active" id="viewLive" aria-label="实时接收">
+        <article id="result" class="result" data-status="idle" aria-label="识题结果">
+          <div class="live-head">
+            <div class="live-meta-left">
+              <span class="live-type" id="questionLabel">当前题目</span>
+              <span class="live-badge" id="questionType" hidden></span>
+              <span class="live-badge muted" id="modelBadge" hidden></span>
+            </div>
+            <div class="live-meta-right">
+              <time class="live-time" id="answerTime">--:--:--</time>
+              <button type="button" class="btn btn-sm" id="copyAnswerBtn" disabled>复制答案</button>
+            </div>
+          </div>
+
+          <div class="live-body">
+            <div class="answer-stage" aria-live="polite" aria-atomic="true">
+              <div class="answer-label" id="answerStageLabel">待机状态</div>
+              <p id="answer" class="answer idle">等待配对</p>
+            </div>
+
+            <div class="pair-cta" id="initialPairWrap">
+              <button id="initialPairButton" class="btn btn-primary full-btn" type="button">连接电脑（扫码直连）</button>
+            </div>
+
+            <div class="peek-row" id="peekRow" hidden>
+              <span class="peek-desc">纯答案模式 · 该条包含解析或题干</span>
+              <button type="button" class="btn btn-sm" id="peekToggleBtn">展开解析</button>
+            </div>
+
+            <div class="detail-block" id="reasonSection" hidden>
+              <div class="detail-title">考点解析</div>
+              <p class="detail-text" id="reason"></p>
+            </div>
+
+            <div class="detail-block" id="questionSection" hidden>
+              <div class="detail-title">题干核对</div>
+              <p class="detail-question" id="question"></p>
+            </div>
+          </div>
+
+          <footer class="live-footer">
+            <div class="history-status" aria-live="polite" id="historyStatus">暂无历史记录</div>
+            <nav class="history-controls" aria-label="快速翻阅">
+              <button id="older" class="btn btn-sm" type="button" aria-label="上一条较早的结果" disabled>较早</button>
+              <button id="live" class="btn btn-sm" type="button" aria-current="true">实时</button>
+              <button id="newer" class="btn btn-sm" type="button" aria-label="下一条较新的结果" disabled>较新</button>
+            </nav>
+          </footer>
+        </article>
+      </section>
+    </div>
+
+    <div class="side-column" id="sideColumn" data-side="history">
+      <div class="side-tabs" role="tablist">
+        <button type="button" class="side-tab active" data-side-tab="history" role="tab" aria-selected="true">识题历史</button>
+        <button type="button" class="side-tab" data-side-tab="settings" role="tab" aria-selected="false">连接与设置</button>
+      </div>
+
+      <section class="panel view-section" id="viewHistory" aria-label="识题历史">
+        <div class="section-head">
+          <div class="section-title-wrap">
+            <span class="section-title">识题历史</span>
+            <span class="section-sub" id="histCount">0 条</span>
+          </div>
+          <div class="section-actions">
+            <button type="button" class="btn btn-sm btn-danger" id="clearHistBtn" disabled>清空</button>
+            <button type="button" class="btn btn-sm" id="jumpLiveBtn">回到实时</button>
+          </div>
+        </div>
+        <div class="search-wrap">
+          <input type="search" class="search-input" id="histSearch" placeholder="按答案、题干或标签筛选..." />
+        </div>
+        <div class="hist-list" id="histBox">
+          <div class="hist-empty">暂无识题记录</div>
+        </div>
+      </section>
+
+      <section class="view-section settings-stack" id="viewSettings" aria-label="连接与设置">
+        <div class="settings-group settings-card" id="pairSection">
+          <div class="group-title">连接电脑</div>
+          <form id="pairForm" class="pair-form">
+            <button id="scanButton" class="btn btn-primary full-btn" type="button">扫码配对连接</button>
+            <details class="manual-pair-details">
+              <summary>手动粘贴配对 JSON 或扫码链接</summary>
+              <div class="manual-pair-body">
+                <label class="field-label" for="pairInput">连接串（来自桌面端「多端协同」复制）</label>
+                <textarea id="pairInput" rows="3" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="粘贴电脑端复制的配对 JSON 或扫码链接"></textarea>
+                <div class="btn-row">
+                  <button id="paste" class="btn" type="button">粘贴</button>
+                  <button class="btn btn-primary" type="submit">连接</button>
+                </div>
+              </div>
+            </details>
+          </form>
+          <p id="pairMessage" class="message" role="status"></p>
+        </div>
+
+        <div class="settings-group settings-card">
+          <div class="group-title">显示与提醒偏好</div>
+
+          <div class="setting-item">
+            <div class="setting-label"><span>答案内容</span></div>
+            <div class="seg seg-2" id="prefModeGroup">
+              <button type="button" class="seg-btn" data-pref-mode="answer_only">纯答案</button>
+              <button type="button" class="seg-btn" data-pref-mode="qa">答案、题目与解析</button>
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div class="setting-label"><span>答案字号</span></div>
+            <div class="seg seg-3" id="prefScaleGroup">
+              <button type="button" class="seg-btn" data-pref-scale="standard">标准</button>
+              <button type="button" class="seg-btn" data-pref-scale="large">偏大</button>
+              <button type="button" class="seg-btn" data-pref-scale="xlarge">特大</button>
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <div class="setting-label"><span>外观主题</span></div>
+            <div class="seg seg-3" id="prefThemeGroup">
+              <button type="button" class="seg-btn" data-pref-theme="dark">深色</button>
+              <button type="button" class="seg-btn" data-pref-theme="light">浅色</button>
+              <button type="button" class="seg-btn" data-pref-theme="auto">跟随系统</button>
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <label class="switch-row">
+              <span>新答案震动提醒</span>
+              <span class="switch">
+                <input id="vibration" type="checkbox" role="switch" checked>
+                <span class="switch-track"></span>
+              </span>
+            </label>
+          </div>
+
+          <div class="setting-item">
+            <label class="switch-row">
+              <span>屏幕常亮（已连接时阻止息屏）</span>
+              <span class="switch">
+                <input id="keepAwakeToggle" type="checkbox" role="switch" checked>
+                <span class="switch-track"></span>
+              </span>
+            </label>
+          </div>
+        </div>
+
+        <div class="settings-group settings-card" id="androidNotifyGroup" hidden>
+          <div class="group-title">安卓后台与系统通知</div>
+
+          <section id="localNotificationSettings" class="setting-item" hidden>
+            <label class="switch-row">
+              <span>安卓原生通知（后台接收）</span>
+              <span class="switch">
+                <input id="localNotificationToggle" type="checkbox" role="switch">
+                <span class="switch-track"></span>
+              </span>
+            </label>
+            <p id="localNotificationStatus" class="setting-hint" role="status"></p>
+          </section>
+
+          <details id="miPushSettings" class="mi-push-box" hidden>
+            <summary>小米系统通知（锁屏与手环）</summary>
+            <form id="miPushForm" class="mi-push-form">
+              <label class="field-label" for="miPushAppId">AppID</label>
+              <input id="miPushAppId" type="text" spellcheck="false" autocomplete="off" placeholder="输入小米推送后台 AppID" required>
+              <label class="field-label" for="miPushAppKey">AppKey</label>
+              <input id="miPushAppKey" type="password" autocomplete="off" placeholder="输入小米推送后台 AppKey" required>
+              <div class="btn-row">
+                <button class="btn btn-primary" type="submit" id="miPushRegister">注册通知</button>
+                <button class="btn" type="button" id="miPushCopy" disabled>复制 RegID</button>
+                <button class="btn" type="button" id="miPushSystemSettings">系统设置</button>
+              </div>
+            </form>
+            <p id="miPushStatus" class="setting-hint" role="status"></p>
+          </details>
+        </div>
+
+        <div class="settings-group settings-card">
+          <div class="group-title">扩展与连接状态（只读同步）</div>
+          <div class="kv-list">
+            <div class="kv-row">
+              <span class="kv-key">连接状态</span>
+              <span class="kv-val muted" id="statConn">等待配对</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">插件自动识别</span>
+              <span class="kv-val muted" id="statExtAuto">等待扩展同步</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">插件显示通道</span>
+              <span class="kv-val muted" id="statExtChannels">等待扩展同步</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">电脑端小米推送</span>
+              <span class="kv-val muted" id="statMiPush">未检测</span>
+            </div>
+          </div>
+          <div class="setting-hint">「自动识别」与推送通道由电脑端统一控制，此处实时只读同步展示。</div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <nav class="bottom-nav" aria-label="底部导航">
+    <button type="button" class="nav-btn active" data-mobile-view="live">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+      <span>实时接收</span>
+    </button>
+    <button type="button" class="nav-btn" data-mobile-view="history">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+      <span id="navHistLabel">识题历史</span>
+    </button>
+    <button type="button" class="nav-btn" data-mobile-view="settings">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      <span>设置</span>
+    </button>
+  </nav>
+
+  <dialog id="scanDialog" aria-labelledby="scanTitle">
+    <div class="dialog-head">
+      <h2 id="scanTitle">扫描电脑上的二维码</h2>
+      <button id="closeScan" class="btn btn-sm" type="button" aria-label="关闭相机">关闭</button>
+    </div>
+    <div class="camera-stage">
+      <video id="camera" playsinline muted></video>
+      <div class="camera-reticle" aria-hidden="true"></div>
+    </div>
+    <p id="scanMessage" class="message" role="status"></p>
+  </dialog>
+
+  <script>
+    // 同步 <meta name="theme-color"> 与来源徽章语义色，不侵入 app.js 任何业务逻辑
+    (function syncLucidMobileChrome() {
+      var meta = document.getElementById("lucidThemeColorMeta");
+      var mq = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)");
+      function applyThemeColor() {
+        if (!meta) return;
+        var mode = document.documentElement.getAttribute("data-theme") || "dark";
+        var isLight = mode === "light" || (mode === "auto" && mq && mq.matches);
+        meta.setAttribute("content", isLight ? "#F8FAFC" : "#0E1015");
+      }
+      function syncSourceTone() {
+        var badge = document.getElementById("modelBadge");
+        if (!badge) return;
+        var text = (badge.textContent || "").trim();
+        if (text.indexOf("题库") >= 0) badge.setAttribute("data-source-tone", "bank");
+        else if (text.indexOf("备线") >= 0) badge.setAttribute("data-source-tone", "backup");
+        else if (text) badge.setAttribute("data-source-tone", "model");
+        else badge.removeAttribute("data-source-tone");
+      }
+      applyThemeColor();
+      if (mq && mq.addEventListener) mq.addEventListener("change", applyThemeColor);
+      new MutationObserver(applyThemeColor).observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-theme"]
+      });
+      var badgeEl = document.getElementById("modelBadge");
+      if (badgeEl) {
+        new MutationObserver(syncSourceTone).observe(badgeEl, {
+          childList: true,
+          characterData: true,
+          subtree: true
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -6,6 +6,7 @@ pub mod db;
 pub mod matcher;
 pub mod models;
 pub mod ocr;
+pub mod receiver;
 pub mod solve;
 pub mod usage;
 pub mod vault;
@@ -16,15 +17,27 @@ use bridge::server::spawn_bridge_server;
 use bridge::{BridgeService, BRIDGE_DEFAULT_PORT};
 use db::Database;
 use models::ModelService;
+use receiver::server::start_receiver_server;
+use receiver::ReceiverService;
 use solve::pipeline::SolveService;
-use tauri::Manager;
+use std::sync::Arc;
+use tauri::{Manager, RunEvent, WindowEvent};
 use window::{init_windows, register_default_shortcuts, setup_tray, WindowController};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
+        .on_window_event(|window, event| {
+            // 主窗口关闭默认隐藏至系统托盘，确保 18765 手机接收服务与 18766 插件桥接不断连
+            if window.label() == "main" {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .setup(|app| {
             let app_data_dir = app
                 .path()
@@ -38,6 +51,8 @@ pub fn run() {
             let app_version = app.package_info().version.to_string();
             let bridge_service =
                 BridgeService::new(&database, app_data_dir.clone(), app_version, BRIDGE_DEFAULT_PORT);
+            let receiver_service = Arc::new(ReceiverService::new(&database, app_data_dir.clone()));
+            let should_auto_start_receiver = receiver_service.auto_start_enabled();
 
             let initial_theme = database
                 .get_setting("theme_mode")
@@ -56,9 +71,16 @@ pub fn run() {
             app.manage(model_service);
             app.manage(solve_service);
             app.manage(bridge_service);
+            app.manage(receiver_service);
             app.manage(win_ctrl);
 
             spawn_bridge_server(app.handle(), BRIDGE_DEFAULT_PORT);
+            if should_auto_start_receiver {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = start_receiver_server(&handle).await;
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -136,7 +158,27 @@ pub fn run() {
             commands::bridge::extension_open_install_dir,
             commands::bridge::extension_restart_bridge,
             commands::bridge::extension_install_launch,
+            commands::receiver::receiver_get_pairing,
+            commands::receiver::receiver_toggle,
+            commands::receiver::receiver_set_auto_start,
+            commands::receiver::receiver_set_port,
+            commands::receiver::receiver_rotate_token,
+            commands::receiver::receiver_list_interfaces,
+            commands::receiver::receiver_set_interface,
+            commands::receiver::receiver_toggle_tunnel,
+            commands::receiver::receiver_send_test,
+            commands::receiver::receiver_save_mipush,
+            commands::receiver::receiver_copy_pair_json,
         ])
-        .run(tauri::generate_context!())
-        .expect("启动 知微 · Lucid Desktop 失败");
+        .build(tauri::generate_context!())
+        .expect("初始化 知微 · Lucid Desktop 失败");
+
+    app.run(|app_handle, event| {
+        if let RunEvent::Exit = event {
+            if let Some(receiver) = app_handle.try_state::<Arc<ReceiverService>>() {
+                receiver.tunnel.stop_sync();
+                receiver.stop_server_and_disconnect();
+            }
+        }
+    });
 }
