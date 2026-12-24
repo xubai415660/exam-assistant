@@ -304,7 +304,7 @@ fn capture_windows_gdi(region: &CaptureRegion) -> Result<Vec<u8>, String> {
         }
 
         let mut rgba = Vec::with_capacity(bgra.len());
-        for chunk in bgra.chunks_exact(4) {
+        for chunk in bgra.as_chunks::<4>().0 {
             rgba.push(chunk[2]);
             rgba.push(chunk[1]);
             rgba.push(chunk[0]);
