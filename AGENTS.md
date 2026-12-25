@@ -19,8 +19,8 @@
 - 需求评审、AI 协作与发版 SOP：[prompt/07-需求评审与发版SOP.md](prompt/07-需求评审与发版SOP.md)
 
 **协作原则（文档同步强制红线）：**
-- 动手改代码前先通过 `prompt/00` 定位对应文档章节与现有源码，不臆造接口或业务逻辑。
-- **每次修改代码、修复缺陷或新增功能后，必须同步核查并维护 `README.md` 与对应 `prompt/` 文档（作为任务完成 DoD 必选项，未同步文档不得视为交付完成）**，并在同一次 `dev` 提交及最终回复中显式记录本次文档维护操作，确保持续可管理、可追溯与跨会话零失忆：
+- 动手改代码前先通过本地 `prompt/00`（仅本地维护，受 `.gitignore` 忽略、严禁提交至 GitHub）定位对应文档章节与现有源码，不臆造接口或业务逻辑。
+- **每次修改代码、修复缺陷或新增功能后，必须同步核查并维护 `README.md`（随代码提交）与本地对应 `prompt/` 文档（作为任务完成 DoD 必选项，未同步文档不得视为交付完成）**，并在最终回复中显式记录本次文档维护操作，确保持续可管理、可追溯与跨会话零失忆：
   - **根目录 `README.md`（每次必检）**：按 `prompt/07-需求评审与发版SOP.md` 第 4 节规范同步更新功能状态、版本、下载/上手路径、命令或截图（严格区分「源码已实现 / 实际已验收 / 安装包已发布」）；若纯内部重构不影响对外说明，须在回复中注明「已核查 `README.md` 无需修改」。
   - **新增 / 迭代功能**：更新 `prompt/04-功能台账与迭代变更记录.md`（登记或更新 `F-xx` 状态与源码入口 + 追加 Changelog 并记录已维护文档）；若涉及需求口径、界面交互或架构/Schema/IPC 变更，同步更新 `01-PRD` / `02-Design` / `03-Tech` 与 `packages/protocol/`。
   - **修复缺陷**：更新 `prompt/05-验收测试清单与缺陷追踪.md`（记录根因与复验结果并更新 `BUG-xxx` 状态）及 `04` Changelog。
@@ -46,6 +46,7 @@
   - `node_modules/`、`dist/`、`apps/desktop/dist/`、`apps/desktop/src-tauri/target/`、`apps/desktop/src-tauri/resources/`
   - `.build/`、`.venv/`、`__pycache__/`、`*.pyc`
   - `.env` / `.env.*`、`*.db` / `*.sqlite*`、`*.log`、`*.lucidbackup`、`.DS_Store`
+  - `prompt/`（内部需求、设计、技术、台账、验收与发版 SOP 文档，仅保留在本地工作区参考维护，严禁提交或推送至 GitHub）
   - 本地打包归口至 `releases/` 的桌面安装包（`*.dmg`/`*.exe`/`*.msi`）、预览版 APK（`Lucid-*.apk`）、`*.idsig` 及临时扩展包（`Lucid-*.zip` / `chrome-extension-v*.zip`），仅作为本地成品存放与上传 GitHub Releases 附件使用，不提交进 Git 历史
   - 任何明文 API Key、Token、`AppSecret`、密码或私钥
 
@@ -65,7 +66,7 @@ exam-assistant/
 │   └── protocol/                      # 三端协议单一事实源（@lucid/protocol）
 ├── scripts/                           # 资源同步、扩展打包与 APK 重打包脚本
 ├── releases/                          # 对外发布包（APK / 插件 ZIP / 桌面安装包）
-└── prompt/                            # 00–07 需求 / 设计 / 技术 / 台账 / 验收 / ADR / SOP 文档
+└── prompt/                            # 00–07 内部文档（仅本地留存，.gitignore 忽略，禁止提交入库）
 ```
 
 **四条硬边界：**

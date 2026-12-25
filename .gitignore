@@ -15,6 +15,8 @@ __pycache__/
 .DS_Store
 *.log
 *.lucidbackup
+# 内部需求、设计、技术与台账文档仅限本地维护，禁止提交至 GitHub
+prompt/
 # 本地打包归口至 releases/ 的大体积产物（供本地使用或上传 GitHub Releases，禁止提交膨胀 Git 历史）
 releases/*.dmg
 releases/*.exe
