@@ -59,13 +59,13 @@ exam-assistant/
 ├── apps/
 │   ├── desktop/                       # 桌面中枢客户端（Tauri v2 + React 19 + Rust）
 │   ├── extension/                     # Chrome / Edge 扩展（增量接入 desktop-bridge.js）
-│   └── android/                       # Android 前端单一源（web/）与原生工程预留位
+│   └── android/                       # Android 前端单一源（web/）与基座 APK（base/）
 ├── assets/brand/                      # 统一品牌 Logo 母版与多端应用图标资产
 ├── packages/
 │   ├── shared-core/                   # 跨端核心算法 + Golden Tests（@lucid/shared-core）
 │   └── protocol/                      # 三端协议单一事实源（@lucid/protocol）
 ├── scripts/                           # 资源同步、扩展打包与 APK 重打包脚本
-├── releases/                          # 对外发布包（APK / 插件 ZIP / 桌面安装包）
+├── releases/                          # 最新版发布产物归口目录与 SHA256SUMS.txt（旧版与大体积成品不留存/不入库）
 └── prompt/                            # 00–07 内部文档（仅本地留存，.gitignore 忽略，禁止提交入库）
 ```
 
@@ -81,7 +81,7 @@ exam-assistant/
 
 1. **协议单一事实源**：所有 `18765` 与 `18766` 字段、枚举、Header 名与二维码编解码函数一律以 `packages/protocol/` 为准，Rust 与扩展端必须保持 100% 对齐，避免各端各自硬编码导致漂移。
 2. **安卓 APK / Mobile Web 接收服务（`0.0.0.0:18765`）**：
-   - 必须 **100% 兼容既有 `releases/exam-assistant-v2.5-android-debug.apk`**（`/api/state`、`/latest`、`/api/meta`、`/api/stream` SSE、`/api/history/clear`、`GET /download/android.apk`）。
+   - 必须 **100% 兼容既有 `apps/android/base/exam-assistant-v2.5-android-debug.apk`**（`/api/state`、`/latest`、`/api/meta`、`/api/stream` SSE、`/api/history/clear`、`GET /download/android.apk`）。
    - 配对二维码严格保持：`{target}/?token={token}#pair={base64url_nopad(json({lanUrl,publicUrl,token}))}`（`target` 优先 `publicUrl`，否则 `lanUrl`）。
    - 网卡探测必须过滤回环、链路本地、`198.18.0.0/15`、Clash/TUN、Docker、VMware、Hyper-V、WSL 等虚拟/代理网卡。
    - 公网隧道 `cloudflared` 等子进程在开关关闭与桌面端退出时必须严格 `kill` 并等待回收，杜绝孤儿进程。

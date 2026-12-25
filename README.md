@@ -194,13 +194,13 @@ exam-assistant/
 ├── apps/
 │   ├── desktop/        # 桌面中枢客户端（Tauri v2 + React 19 + Rust）
 │   ├── extension/      # Chromium 浏览器扩展（MV3，含独立题库页）
-│   └── android/        # 移动端界面单一源（web/）与原生工程预留位
+│   └── android/        # 移动端界面单一源（web/）与基座 APK（base/）
 ├── packages/
 │   ├── shared-core/    # 跨端题库匹配、解析、定价与共享测试套件
 │   └── protocol/       # 三端协同通信协议单一事实源
 ├── assets/             # 品牌图标母版（brand/）与脱敏界面截图（screenshots/）
 ├── scripts/            # 资源同步、扩展打包、APK 重打包与发版说明脚本
-└── releases/           # 稳定基线 APK、SHA256SUMS.txt 与本地打包成品归口目录（大体积安装包不入库）
+└── releases/           # 最新版产物归口目录与 SHA256SUMS.txt（大体积安装包不入库）
 ```
 
 ### 协作与参考入口
