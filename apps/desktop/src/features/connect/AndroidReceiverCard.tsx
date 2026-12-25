@@ -254,7 +254,7 @@ export function AndroidReceiverCard({
           style={{
             background: isRunning ? "var(--bg-surface-elevated)" : "var(--accent-primary)",
             borderColor: isRunning ? "var(--border-strong)" : "var(--accent-primary)",
-            color: isRunning ? "var(--text-primary)" : "#fff"
+            color: isRunning ? "var(--text-primary)" : "var(--btn-accent-fg)"
           }}
         >
           <Power size={12} />
@@ -294,8 +294,7 @@ export function AndroidReceiverCard({
               type="button"
               disabled={busy === "port"}
               onClick={() => void handleApplyPort()}
-              className="rounded-lg px-2.5 py-1 text-[11px] font-semibold text-white"
-              style={{ background: "var(--semantic-danger)" }}
+              className="btn-danger-solid rounded-lg px-2.5 py-1 text-[11px] font-semibold"
             >
               切换端口并重试
             </button>
@@ -463,8 +462,7 @@ export function AndroidReceiverCard({
           type="button"
           disabled={!isRunning || busy === "test"}
           onClick={() => void handleTestPush()}
-          className="flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11.5px] font-semibold text-white disabled:opacity-50"
-          style={{ background: "var(--accent-primary)" }}
+          className="btn-primary flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11.5px] font-semibold disabled:opacity-50"
         >
           <Send size={12} />
           <span>{busy === "test" ? "发送中…" : "测试推送"}</span>
@@ -638,12 +636,7 @@ export function AdvancedEcoDrawer({
                 type="button"
                 disabled={tunnelBusy || !tunnel?.binaryFound}
                 onClick={() => void handleToggleTunnel(!(tunnel?.enabled ?? false))}
-                className="rounded-lg px-3 py-1.5 text-[11.5px] font-semibold text-white disabled:opacity-45"
-                style={{
-                  background: tunnel?.enabled
-                    ? "var(--semantic-danger)"
-                    : "var(--accent-primary)"
-                }}
+                className={`${tunnel?.enabled ? "btn-danger-solid" : "btn-primary"} rounded-lg px-3 py-1.5 text-[11.5px] font-semibold disabled:opacity-45`}
               >
                 {tunnelBusy ? "处理中…" : tunnel?.enabled ? "停止穿透" : "开启穿透"}
               </button>
@@ -845,8 +838,7 @@ export function AdvancedEcoDrawer({
                 type="button"
                 disabled={miBusy}
                 onClick={() => void handleSaveMiPush()}
-                className="rounded-lg px-3.5 py-1.5 text-[11.5px] font-semibold text-white disabled:opacity-50"
-                style={{ background: "var(--accent-primary)" }}
+                className="btn-primary rounded-lg px-3.5 py-1.5 text-[11.5px] font-semibold disabled:opacity-50"
               >
                 {miBusy ? "保存中…" : "保存并生效"}
               </button>

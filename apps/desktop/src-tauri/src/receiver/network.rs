@@ -231,7 +231,9 @@ pub fn discover_lan_interfaces() -> LanDiscoveryResult {
         {
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            match Command::new("ipconfig")
+            // 通过 chcp 65001 切换 UTF-8 输出，避免中文 Windows GBK/CP936 导致适配器名乱码
+            match Command::new("cmd")
+                .args(["/C", "chcp 65001 >nul && ipconfig"])
                 .creation_flags(CREATE_NO_WINDOW)
                 .output()
             {

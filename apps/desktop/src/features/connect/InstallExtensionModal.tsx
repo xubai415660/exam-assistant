@@ -218,7 +218,11 @@ export function InstallExtensionModal({
                       : active
                         ? "var(--accent-primary)"
                         : "var(--bg-surface)",
-                    color: done || active ? "#fff" : "var(--text-muted)",
+                    color: done
+                      ? "var(--btn-success-fg)"
+                      : active
+                        ? "var(--btn-accent-fg)"
+                        : "var(--text-muted)",
                     border: done || active ? "none" : "1px solid var(--border-strong)"
                   }}
                 >
@@ -563,8 +567,11 @@ export function InstallExtensionModal({
                 }}
               >
                 <div
-                  className="flex h-12 w-12 items-center justify-center rounded-full text-white shadow-sm"
-                  style={{ background: "var(--semantic-success)" }}
+                  className="flex h-12 w-12 items-center justify-center rounded-full shadow-sm"
+                  style={{
+                    background: "var(--semantic-success)",
+                    color: "var(--btn-success-fg)"
+                  }}
                 >
                   <Check size={24} />
                 </div>
@@ -639,8 +646,7 @@ export function InstallExtensionModal({
                 type="button"
                 disabled={launching || browserList.length === 0}
                 onClick={() => void handleLaunchInstall()}
-                className="flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-[12.5px] font-semibold text-white disabled:opacity-50"
-                style={{ background: "var(--accent-primary)" }}
+                className="btn-primary flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-[12.5px] font-semibold disabled:opacity-50"
               >
                 {launching ? (
                   <Loader2 size={13.5} className="animate-spin" />
@@ -684,8 +690,7 @@ export function InstallExtensionModal({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="rounded-lg px-3.5 py-1.5 text-[12px] font-semibold text-white"
-                  style={{ background: "var(--accent-primary)" }}
+                  className="btn-primary rounded-lg px-3.5 py-1.5 text-[12px] font-semibold"
                 >
                   后台等待握手
                 </button>
@@ -696,8 +701,7 @@ export function InstallExtensionModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-[12.5px] font-semibold text-white"
-                style={{ background: "var(--semantic-success)" }}
+                className="btn-success-solid flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-[12.5px] font-semibold"
               >
                 <Sparkles size={13.5} />
                 <span>完成并返回多端协同</span>

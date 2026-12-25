@@ -51,8 +51,8 @@ export const SCENARIO_LABELS: Record<string, string> = {
 };
 
 export function isDarkDocument(): boolean {
-  if (typeof document === "undefined") return false;
-  return document.documentElement.getAttribute("data-theme") === "dark";
+  if (typeof document === "undefined") return true;
+  return document.documentElement.getAttribute("data-theme") !== "light";
 }
 
 export function paletteColor(paletteKey: HeatmapPaletteKey, level: number, dark: boolean): string {

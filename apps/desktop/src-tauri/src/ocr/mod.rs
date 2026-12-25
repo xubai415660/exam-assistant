@@ -375,7 +375,7 @@ pub fn capture_screen_and_ocr() -> OcrProbeResult {
             lines: vec![],
             full_text: String::new(),
             image_data_url: None,
-            error: Some("M4 阶段完善 Windows DXGI 区域截屏".into()),
+            error: Some("当前版本在非 macOS 平台暂未启用原生 OCR，识题时将自动回退视觉大模型。".into()),
         }
     }
 }

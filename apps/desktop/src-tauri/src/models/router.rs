@@ -716,7 +716,7 @@ where
         } else {
             was_stream = true;
             let mut stream = resp.bytes_stream();
-            let mut buffer = String::new();
+            let mut buffer: Vec<u8> = Vec::new();
             let mut done_flag = false;
             let first_token_deadline = started_at + first_token_timeout;
 
@@ -787,9 +787,10 @@ where
                 };
 
                 let Some(chunk_res) = chunk_opt else {
-                    // 流结束，处理剩余缓冲区
-                    if !buffer.trim().is_empty() {
-                        let tail = std::mem::take(&mut buffer);
+                    // 流结束，处理剩余字节缓冲区
+                    let tail_bytes = std::mem::take(&mut buffer);
+                    let tail = String::from_utf8_lossy(&tail_bytes);
+                    if !tail.trim().is_empty() {
                         for line in tail.split('\n') {
                             if let Err(err_msg) = consume_sse_line(
                                 line,
@@ -852,10 +853,11 @@ where
                     }
                 };
 
-                buffer.push_str(&String::from_utf8_lossy(&bytes));
-                while let Some(pos) = buffer.find('\n') {
-                    let line = buffer[..pos].to_string();
-                    buffer.drain(..=pos);
+                buffer.extend_from_slice(&bytes);
+                while let Some(pos) = buffer.iter().position(|&b| b == b'\n') {
+                    let line_bytes: Vec<u8> = buffer.drain(..=pos).collect();
+                    let trimmed = line_bytes.strip_suffix(b"\n").unwrap_or(&line_bytes);
+                    let line = String::from_utf8_lossy(trimmed);
                     if let Err(err_msg) = consume_sse_line(
                         &line,
                         is_anthropic,
@@ -1972,6 +1974,74 @@ mod tests {
         // 成本: (200*3 + 800*0.3 + 100*3.75 + 40*15) / 1e6 = (600+240+375+600)/1e6 = 0.001815 USD
         assert_eq!(res.cost_usd, Some(0.001815));
 
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[tokio::test]
+    async fn sse_stream_handles_multibyte_utf8_split_across_tcp_chunks() {
+        let tmp_dir =
+            std::env::temp_dir().join(format!("lucid_utf8_split_{}", uuid::Uuid::new_v4()));
+        let db = Database::open(&tmp_dir.join("lucid.db")).unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut req_buf = vec![0u8; 4096];
+                let _ = socket.read(&mut req_buf).await;
+                let sse = concat!(
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"【答案】B（三次握手建立连接）\"}}]}\n\n",
+                    "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20}}\n\n",
+                    "data: [DONE]\n\n"
+                );
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    sse.len()
+                );
+                let _ = socket.write_all(header.as_bytes()).await;
+                // 故意按 5 字节切分，强制在 3 字节中文 UTF-8 字符中间断开 TCP 分片
+                for chunk in sse.as_bytes().chunks(5) {
+                    let _ = socket.write_all(chunk).await;
+                    let _ = socket.flush().await;
+                    tokio::time::sleep(Duration::from_millis(2)).await;
+                }
+            }
+        });
+
+        let target = test_target(
+            "qwen",
+            "Qwen",
+            "openai_compatible",
+            format!("http://{addr}/v1"),
+            "qwen3-vl-plus",
+            "",
+            None,
+        );
+        let input = ModelCallInput {
+            scenario: "crop".to_string(),
+            solve_record_id: None,
+            system_prompt: None,
+            user_text: "识题".to_string(),
+            image_data_url: None,
+            max_tokens: Some(64),
+            temperature: Some(0.1),
+            stream: true,
+        };
+        let client = build_http_client();
+        let res = execute_with_failover(
+            &client,
+            &db,
+            &target,
+            None,
+            &input,
+            &FailoverPolicy::default(),
+            |_| {},
+        )
+        .await
+        .expect("跨分片 UTF-8 SSE 必须完整解码");
+
+        assert_eq!(res.content, "【答案】B（三次握手建立连接）");
+        assert!(!res.content.contains('\u{FFFD}'));
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }

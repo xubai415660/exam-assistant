@@ -20,7 +20,7 @@ import {
   Trash2,
   X
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ipc,
   isTauriRuntime,
@@ -73,6 +73,7 @@ export function ModelsPage({
 }) {
   const [selectedProviderId, setSelectedProviderId] = useState<string>("");
   const [addProviderOpen, setAddProviderOpen] = useState(false);
+  const apiKeyInputRef = useRef<HTMLInputElement | null>(null);
 
   // 路由草稿状态
   const [primarySlot, setPrimarySlot] = useState<RouteSlot>({
@@ -541,6 +542,15 @@ export function ModelsPage({
   const backupHint = backupProvider
     ? thinkingHint(backupProvider.endpoint, backupProvider.protocol, backupSlot.modelId)
     : "";
+  const anyProviderHasKey = useMemo(() => providers.some((p) => p.hasKey), [providers]);
+
+  const jumpToProviderKey = (providerId: string) => {
+    setSelectedProviderId(providerId);
+    setTimeout(() => {
+      apiKeyInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      apiKeyInputRef.current?.focus();
+    }, 60);
+  };
 
   return (
     <div className="mx-auto flex max-w-[1140px] flex-col gap-5">
@@ -569,6 +579,35 @@ export function ModelsPage({
             </span>
           )}
         </div>
+      </div>
+
+      {/* 1-2-3 紧凑上手引导条 */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-[11.5px]"
+        style={{
+          background: anyProviderHasKey ? "var(--bg-surface)" : "var(--semantic-warning-soft)",
+          borderColor: anyProviderHasKey ? "var(--border-subtle)" : "rgba(240, 194, 123, 0.34)",
+          color: anyProviderHasKey ? "var(--text-secondary)" : "var(--text-primary)"
+        }}
+      >
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="font-semibold" style={{ color: anyProviderHasKey ? "var(--text-primary)" : "var(--semantic-warning)" }}>
+            {anyProviderHasKey ? "快速上手" : "首次配置 3 步"}
+          </span>
+          <span>① 下方选供应商填 API Key（存系统钥匙串）</span>
+          <span>→ ② 在主线槽位选带「视觉」标识的模型</span>
+          <span>→ ③ 点「测试识图 (OK)」确认连通与延迟</span>
+        </div>
+        {!anyProviderHasKey && primaryProvider && (
+          <button
+            type="button"
+            onClick={() => jumpToProviderKey(primaryProvider.id)}
+            className="shrink-0 font-semibold"
+            style={{ color: "var(--semantic-warning)" }}
+          >
+            去填写 {primaryProvider.name} Key ↓
+          </button>
+        )}
       </div>
 
       {banner && (
@@ -625,8 +664,8 @@ export function ModelsPage({
               type="button"
               disabled={testingTarget !== null}
               onClick={() => void handleTestVision("primary")}
-              className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-medium text-white transition-opacity disabled:opacity-50"
-              style={{ background: "var(--accent-primary)" }}
+              className="btn-primary flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-medium transition-opacity disabled:opacity-50"
+              title={!primaryProvider?.hasKey ? "请先在下方为当前主线供应商保存 API Key" : "发送固定 OK 测试图校验视觉能力与延迟"}
             >
               {testingTarget === "primary" ? (
                 <RefreshCw size={12} className="animate-spin" />
@@ -636,6 +675,26 @@ export function ModelsPage({
               <span>{testingTarget === "primary" ? "测速中…" : "测试识图 (OK)"}</span>
             </button>
           </div>
+
+          {primaryProvider && !primaryProvider.hasKey && (
+            <div
+              className="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11.5px]"
+              style={{
+                background: "var(--semantic-warning-soft)",
+                borderColor: "rgba(240, 194, 123, 0.3)",
+                color: "var(--semantic-warning)"
+              }}
+            >
+              <span>主线供应商「{primaryProvider.name}」尚未保存 API Key</span>
+              <button
+                type="button"
+                onClick={() => jumpToProviderKey(primaryProvider.id)}
+                className="shrink-0 font-semibold underline-offset-2 hover:underline"
+              >
+                去填写 Key ↓
+              </button>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <label className="flex flex-col gap-1 text-[11.5px]">
@@ -1025,7 +1084,7 @@ export function ModelsPage({
                             className="rounded px-1 text-[9.5px] font-semibold"
                             style={{
                               background: "var(--accent-primary)",
-                              color: "#ffffff"
+                              color: "var(--btn-accent-fg)"
                             }}
                           >
                             主
@@ -1123,8 +1182,7 @@ export function ModelsPage({
                     type="button"
                     disabled={savingProvider}
                     onClick={() => void handleSaveProvider()}
-                    className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-medium text-white disabled:opacity-50"
-                    style={{ background: "var(--accent-primary)" }}
+                    className="btn-primary flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-medium disabled:opacity-50"
                   >
                     <Save size={13} />
                     <span>{savingProvider ? "保存中…" : "保存配置"}</span>
@@ -1230,6 +1288,7 @@ export function ModelsPage({
                   </div>
 
                   <input
+                    ref={apiKeyInputRef}
                     type={revealedKey !== null && !apiKeyDirty ? "text" : "password"}
                     value={
                       apiKeyDirty
@@ -1455,8 +1514,7 @@ export function ModelsPage({
                   <button
                     type="button"
                     onClick={() => void handleAddModel()}
-                    className="rounded-lg px-3 py-1.5 text-[12px] font-semibold text-white"
-                    style={{ background: "var(--accent-primary)" }}
+                    className="btn-primary rounded-lg px-3 py-1.5 text-[12px] font-semibold"
                   >
                     确认添加
                   </button>
@@ -1647,8 +1705,7 @@ export function ModelsPage({
                                   <button
                                     type="button"
                                     onClick={() => void commitPricingEdit(m)}
-                                    className="flex h-6 w-6 items-center justify-center rounded text-white"
-                                    style={{ background: "var(--semantic-success)" }}
+                                    className="btn-success-solid flex h-6 w-6 items-center justify-center rounded"
                                     title="保存单价"
                                   >
                                     <Check size={12} />
@@ -1712,7 +1769,7 @@ export function ModelsPage({
                                   style={{
                                     background: isPrimary ? "var(--accent-primary)" : "var(--bg-surface-elevated)",
                                     borderColor: isPrimary ? "transparent" : "var(--border-strong)",
-                                    color: isPrimary ? "#ffffff" : "var(--text-primary)"
+                                    color: isPrimary ? "var(--btn-accent-fg)" : "var(--text-primary)"
                                   }}
                                 >
                                   {isPrimary ? "当前主线" : "设为主线"}

@@ -205,6 +205,47 @@ pub fn finalize_solve_record(db: &Database, upd: &FinalizeSolveUpdate) -> Result
     })
 }
 
+/// 混合识题合并后局部更新答案与题库命中，保留既有 `ocr_text`（及 FTS 索引）与 `raw_output`。
+#[allow(clippy::too_many_arguments)]
+pub fn patch_solve_record_hybrid_merge(
+    db: &Database,
+    id: &str,
+    layout: &str,
+    result_source: &str,
+    qtype: &str,
+    answer: &str,
+    reason: &str,
+    bank_hits: &[BankHitRecord],
+    display_model: &str,
+) -> Result<(), String> {
+    let bank_hits_json = serde_json::to_string(bank_hits).unwrap_or_else(|_| "[]".into());
+    db.with_conn(|conn| {
+        conn.execute(
+            "UPDATE solve_records
+             SET layout = ?2,
+                 result_source = ?3,
+                 qtype = ?4,
+                 answer = ?5,
+                 reason = ?6,
+                 bank_hits_json = ?7,
+                 display_model = ?8
+             WHERE id = ?1",
+            params![
+                id,
+                layout,
+                result_source,
+                qtype,
+                answer,
+                reason,
+                bank_hits_json,
+                display_model,
+            ],
+        )
+        .map_err(|e| format!("更新混合合并识题记录失败: {e}"))?;
+        Ok(())
+    })
+}
+
 fn sanitize_fts_query(raw: &str) -> String {
     let cleaned = raw.replace('"', "").trim().to_string();
     if cleaned.is_empty() {

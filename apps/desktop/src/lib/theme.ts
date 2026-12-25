@@ -1,5 +1,7 @@
 import type { ThemeMode } from "./ipc";
 
+export const DEFAULT_THEME_MODE: ThemeMode = "dark";
+
 export function resolveEffectiveTheme(mode: ThemeMode): "light" | "dark" {
   if (mode === "light" || mode === "dark") return mode;
   if (typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches) {

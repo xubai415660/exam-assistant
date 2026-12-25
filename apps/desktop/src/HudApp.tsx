@@ -25,7 +25,7 @@ import {
   type ThemeMode,
   type WatchStateSnapshot
 } from "./lib/ipc";
-import { applyDocumentTheme, watchSystemTheme } from "./lib/theme";
+import { applyDocumentTheme, DEFAULT_THEME_MODE, watchSystemTheme } from "./lib/theme";
 
 const OPACITY_STEPS = [0.96, 0.82, 0.64, 0.45];
 const FONT_SCALES = [
@@ -69,27 +69,43 @@ export default function HudApp() {
   const [opacityIdx, setOpacityIdx] = useState(0);
   const [copied, setCopied] = useState(false);
   const [activeModelHint, setActiveModelHint] = useState<string>("");
-  const themeRef = useRef<ThemeMode>("system");
+  const [platformOs, setPlatformOs] = useState<string>("macos");
+  const themeRef = useRef<ThemeMode>(DEFAULT_THEME_MODE);
   const latestRequestIdRef = useRef<number>(0);
+  const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    applyDocumentTheme("system");
+    applyDocumentTheme(DEFAULT_THEME_MODE);
     const stopWatch = watchSystemTheme(() => themeRef.current);
     if (!isTauriRuntime()) return stopWatch;
+    let disposed = false;
 
     void Promise.all([ipc.getDiagnostics(), ipc.getWatchState(), ipc.getActiveRoute()]).then(
       ([d, w, route]) => {
+        if (disposed) return;
+        setPlatformOs(d.os);
         setHudState(d.hud);
         setWatchState(w);
         setActiveModelHint(route.primary.modelId);
         themeRef.current = d.hud.themeMode;
         applyDocumentTheme(d.hud.themeMode);
+        const nearestIdx = OPACITY_STEPS.reduce((best, val, idx) =>
+          Math.abs(val - d.hud.alpha) < Math.abs(OPACITY_STEPS[best] - d.hud.alpha) ? idx : best,
+          0
+        );
+        setOpacityIdx(nearestIdx);
       }
     );
 
     const unsubs: Array<() => void> = [];
     const bind = (p: Promise<() => void>) => {
-      void p.then((fn) => unsubs.push(fn));
+      void p.then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unsubs.push(fn);
+        }
+      });
     };
 
     bind(ipc.onHudState((snap) => setHudState(snap)));
@@ -184,6 +200,10 @@ export default function HudApp() {
     );
 
     return () => {
+      disposed = true;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
       stopWatch();
       unsubs.forEach((fn) => fn());
     };
@@ -212,16 +232,26 @@ export default function HudApp() {
     const nextIdx = (opacityIdx + 1) % OPACITY_STEPS.length;
     setOpacityIdx(nextIdx);
     if (isTauriRuntime()) {
-      await ipc.setHudOpacity(OPACITY_STEPS[nextIdx]);
+      await ipc.setHudOpacity(OPACITY_STEPS[nextIdx]).catch(() => {});
     }
   };
 
   const handleCopy = async () => {
     const text = showingLive ? liveStream?.contentText : current.answer;
-    if (isIdle || !text) return;
-    await navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1100);
+    if (isIdle || isError || !text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopied(false);
+      }, 1100);
+    } catch {
+      // 非激活浮窗在某些桌面策略下可能受限，忽略异常避免未捕获 Rejection
+    }
   };
 
   const handleQuickRetry = async () => {
@@ -240,7 +270,14 @@ export default function HudApp() {
   };
 
   return (
-    <div className="glass-hud flex h-full w-full flex-col overflow-hidden rounded-[14px]">
+    <div
+      className="glass-hud flex h-full w-full flex-col overflow-hidden rounded-[14px]"
+      style={
+        platformOs !== "macos"
+          ? { opacity: hudState?.alpha ?? OPACITY_STEPS[opacityIdx] }
+          : undefined
+      }
+    >
       {/* 36px 顶部拖拽栏 */}
       <div
         data-tauri-drag-region
@@ -331,7 +368,7 @@ export default function HudApp() {
         <HudPill onClick={() => void handleCycleOpacity()}>
           透明 {Math.round(OPACITY_STEPS[opacityIdx] * 100)}%
         </HudPill>
-        <HudPill active={copied} tone="success" disabled={isIdle} onClick={() => void handleCopy()}>
+        <HudPill active={copied} tone="success" disabled={isIdle || isError} onClick={() => void handleCopy()}>
           {copied ? <Check size={11} /> : <Copy size={11} />}
           <span>{copied ? "已复制" : "复制"}</span>
         </HudPill>
@@ -413,34 +450,44 @@ export default function HudApp() {
                 )}
               </div>
               <span className="shrink-0 font-mono-num" style={{ color: "var(--text-muted)" }}>
-                {current.latencyMs > 0 ? `${current.latencyMs}ms` : "不抢焦点"}
+                {!isError && current.latencyMs > 0 ? `${current.latencyMs}ms` : "不抢焦点"}
               </span>
             </div>
 
-            <div
-              className="font-mono-num select-text leading-tight font-bold break-words"
-              style={{
-                fontSize: `${isIdle || isError ? 20 : answerFontSize}px`,
-                color: isError
-                  ? "var(--semantic-danger)"
-                  : isIdle
-                    ? "var(--text-muted)"
-                    : "var(--semantic-success)"
-              }}
-            >
-              {current.answer}
-            </div>
-
-            {isError && (
-              <div className="flex items-center gap-2">
-                <HudPill active onClick={() => void handleQuickRetry()}>
-                  <RotateCcw size={11} />
-                  <span>一键重试</span>
-                </HudPill>
+            {isError ? (
+              <div
+                className="space-y-2 rounded-lg border p-2.5"
+                style={{
+                  background: "var(--semantic-danger-soft)",
+                  borderColor: "rgba(255, 123, 123, 0.25)"
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12.5px] font-semibold" style={{ color: "var(--semantic-danger)" }}>
+                    本次识题未完成
+                  </span>
+                  <HudPill active onClick={() => void handleQuickRetry()}>
+                    <RotateCcw size={11} />
+                    <span>重试</span>
+                  </HudPill>
+                </div>
+                <div className="select-text text-[11.5px] leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+                  {current.reason || current.answer || "请前往主窗检查模型 API Key 或系统录屏权限。"}
+                </div>
+              </div>
+            ) : (
+              <div
+                className="font-mono-num select-text leading-tight font-bold break-words"
+                style={{
+                  fontSize: `${isIdle ? 20 : answerFontSize}px`,
+                  color: isIdle ? "var(--text-muted)" : "var(--semantic-success)"
+                }}
+              >
+                {current.answer}
               </div>
             )}
 
-            {hasExtra && !showDetails && (
+            {!isError && hasExtra && !showDetails && (
               <button
                 type="button"
                 onClick={() => setPeekOpen((v) => !v)}
@@ -459,7 +506,7 @@ export default function HudApp() {
               </button>
             )}
 
-            {showDetailBox && (
+            {!isError && showDetailBox && (
               <div
                 className="select-text space-y-2 rounded-lg border p-2.5 text-[12px] leading-relaxed"
                 style={{

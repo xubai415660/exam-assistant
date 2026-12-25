@@ -751,7 +751,8 @@ fn build_router(state: ReceiverHttpState) -> Router {
 /// 在 Tauri 进程内原生拉起 0.0.0.0:<port> 接收服务（零终端、零黑框、零 Python）。
 pub async fn start_receiver_server(app: &AppHandle) -> Result<(), String> {
     let service = app.state::<Arc<ReceiverService>>().inner().clone();
-    service.stop_server_and_disconnect();
+    service.stop_server_and_wait().await;
+    let generation = service.next_server_generation();
     let port = service.port();
 
     let bind_addr = format!("0.0.0.0:{port}");
@@ -760,19 +761,21 @@ pub async fn start_receiver_server(app: &AppHandle) -> Result<(), String> {
         Err(e) => {
             let msg = if e.kind() == std::io::ErrorKind::AddrInUse {
                 format!(
-                    "端口 {port} 已被占用（可能仍有旧版 Python 终端接收端在运行），请先关闭占用程序或更换备用端口后重试。"
+                    "端口 {port} 已被占用（可能仍有旧版终端接收端或其他进程在运行），请先关闭占用程序或更换备用端口后重试。"
                 )
             } else {
                 format!("启动 {bind_addr} 手机接收服务失败: {e}")
             };
-            service.set_running(false, Some(msg.clone()));
-            service.emit_pairing_updated(app);
+            if service.set_running_if_generation(generation, false, Some(msg.clone())) {
+                service.emit_pairing_updated(app);
+            }
             return Err(msg);
         }
     };
 
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
-    service.set_server_shutdown(Some(shutdown_tx));
+    let (done_tx, done_rx) = watch::channel(false);
+    service.register_server_handles(shutdown_tx, done_rx);
     service.set_running(true, None);
     service.emit_pairing_updated(app);
 
@@ -796,12 +799,11 @@ pub async fn start_receiver_server(app: &AppHandle) -> Result<(), String> {
         })
         .await;
 
-        if let Err(e) = serve_res {
-            service.set_running(false, Some(format!("18765 接收服务异常退出: {e}")));
-        } else {
-            service.set_running(false, None);
+        let _ = done_tx.send(true);
+        let err_msg = serve_res.err().map(|e| format!("18765 接收服务异常退出: {e}"));
+        if service.set_running_if_generation(generation, false, err_msg) {
+            service.emit_pairing_updated(&app_clone);
         }
-        service.emit_pairing_updated(&app_clone);
     });
 
     Ok(())

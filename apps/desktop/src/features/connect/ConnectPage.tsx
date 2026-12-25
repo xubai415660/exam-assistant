@@ -480,8 +480,7 @@ export function ConnectPage({
                     type="button"
                     disabled={busyAction === "sync"}
                     onClick={() => void handleSyncNow()}
-                    className="flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12.5px] font-semibold text-white disabled:opacity-50"
-                    style={{ background: "var(--accent-primary)" }}
+                    className="btn-primary flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12.5px] font-semibold disabled:opacity-50"
                   >
                     <RefreshCw size={13} className={busyAction === "sync" ? "animate-spin" : ""} />
                     <span>立即同步至插件</span>
@@ -503,8 +502,7 @@ export function ConnectPage({
                 <button
                   type="button"
                   onClick={() => onSetInstallModalOpen(true)}
-                  className="flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-[12.5px] font-semibold text-white"
-                  style={{ background: "var(--accent-primary)" }}
+                  className="btn-primary flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-[12.5px] font-semibold"
                 >
                   <ExternalLink size={13.5} />
                   <span>一键安装插件 ↗</span>
@@ -621,7 +619,7 @@ export function ConnectPage({
                       className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
                       style={{
                         background: "var(--accent-primary)",
-                        color: "#fff"
+                        color: "var(--btn-accent-fg)"
                       }}
                     >
                       当前
@@ -659,7 +657,7 @@ export function ConnectPage({
                       className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
                       style={{
                         background: "var(--semantic-warning)",
-                        color: "#fff"
+                        color: "var(--btn-warning-fg)"
                       }}
                     >
                       当前
@@ -902,8 +900,7 @@ export function ConnectPage({
               <button
                 type="button"
                 onClick={() => void handleConfirmFullOffline()}
-                className="rounded-lg px-3.5 py-1.5 text-[12px] font-semibold text-white"
-                style={{ background: "var(--semantic-warning)" }}
+                className="btn-warning-solid rounded-lg px-3.5 py-1.5 text-[12px] font-semibold"
               >
                 确认授权并同步
               </button>

@@ -123,6 +123,7 @@ pub async fn receiver_toggle_tunnel(
     if !receiver.is_running() {
         start_receiver_server(&app).await?;
     }
+    receiver.tunnel.stop().await;
     let port = receiver.port();
     let app_for_cb = app.clone();
     let svc_for_cb = receiver.inner().clone();

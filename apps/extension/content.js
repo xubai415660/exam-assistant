@@ -2704,7 +2704,7 @@
   function renderPageOutput() {
     const { rawText, status, statusText, badgeExtra, summary, stale } = lastOutput;
     clearStaleVisuals();
-    if (rawText) {
+    if (rawText || summary?.answer || summary?.source === "miss") {
       renderOutput(rawText, cfgDisplayMode, badgeExtra, summary);
     } else if (status === "loading" || status === "error") {
       if (qaAnswerValEl) qaAnswerValEl.textContent = status === "error" ? "—" : "···";

@@ -1,13 +1,18 @@
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
+  AlertCircle,
+  BookOpen,
   BookPlus,
   Check,
   ChevronLeft,
   ChevronRight,
   Copy,
+  Cpu,
+  Crosshair,
   Download,
   Flag,
   Image as ImageIcon,
+  Play,
   RotateCcw,
   Save,
   Search,
@@ -15,7 +20,7 @@ import {
   Trash2,
   X
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ipc,
   isTauriRuntime,
@@ -28,6 +33,7 @@ import {
   type SolveRecordSummary
 } from "../../lib/ipc";
 import { EFFORT_OPTIONS } from "../models/helpers";
+import { diagnoseSolveError, sourceBadgeStyle } from "../workspace/WorkspacePage";
 import { AddToBankModal } from "./AddToBankModal";
 
 const PAGE_SIZE = 25;
@@ -43,12 +49,20 @@ export function HistoryPage({
   providers,
   refreshSignal,
   initialRecordId,
+  onNavigate,
+  onSeedMockBank,
+  onTriggerCrop,
+  onTriggerSampleSolve,
   onRecordsChanged
 }: {
   banks: BankSummary[];
   providers: ProviderItem[];
   refreshSignal: number;
   initialRecordId?: string | null;
+  onNavigate?: (target: "workspace" | "history" | "banks" | "models" | "usage" | "connect" | "settings") => void;
+  onSeedMockBank?: () => Promise<void>;
+  onTriggerCrop?: () => void;
+  onTriggerSampleSolve?: () => void;
   onRecordsChanged: () => Promise<void>;
 }) {
   const [keyword, setKeyword] = useState("");
@@ -91,6 +105,8 @@ export function HistoryPage({
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ tone: "ok" | "err" | "info"; text: string } | null>(null);
+  const listReqSeqRef = useRef<number>(0);
+  const detailReqSeqRef = useRef<number>(0);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -114,14 +130,19 @@ export function HistoryPage({
 
   const loadList = useCallback(async () => {
     if (!isTauriRuntime()) return;
+    const seq = ++listReqSeqRef.current;
     setLoading(true);
     try {
       const res = await ipc.listHistory(currentFilter, page, PAGE_SIZE);
+      if (seq !== listReqSeqRef.current) return;
       setListRes(res);
     } catch (err) {
+      if (seq !== listReqSeqRef.current) return;
       setBanner({ tone: "err", text: `加载识题记录失败：${String(err)}` });
     } finally {
-      setLoading(false);
+      if (seq === listReqSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [currentFilter, page]);
 
@@ -161,11 +182,14 @@ export function HistoryPage({
 
   const loadDetail = useCallback(async (id: string) => {
     if (!isTauriRuntime()) return;
+    const seq = ++detailReqSeqRef.current;
     try {
       const d = await ipc.getHistoryDetail(id);
+      if (seq !== detailReqSeqRef.current) return;
       setDetail(d);
       setNoteDraft(d.userNote || "");
     } catch (err) {
+      if (seq !== detailReqSeqRef.current) return;
       setBanner({ tone: "err", text: `读取记录详情失败：${String(err)}` });
     }
   }, []);
@@ -464,13 +488,50 @@ export function HistoryPage({
                 加载识题记录中…
               </div>
             ) : listRes.items.length === 0 ? (
-              <div className="py-16 text-center text-[12.5px]" style={{ color: "var(--text-muted)" }}>
-                暂无符合筛选条件的识题记录
+              <div className="flex flex-col items-center justify-center gap-3 px-6 py-16 text-center">
+                <p className="text-[13px] font-medium" style={{ color: "var(--text-primary)" }}>
+                  {debouncedKw || sourceFilter !== "all" || qtypeFilter !== "all" || quickTab !== "all" || timeRange !== "all"
+                    ? "没有符合当前筛选条件的识题记录"
+                    : "还没有识题记录"}
+                </p>
+                <p className="max-w-[340px] text-[12px]" style={{ color: "var(--text-muted)" }}>
+                  {debouncedKw || sourceFilter !== "all" || qtypeFilter !== "all" || quickTab !== "all" || timeRange !== "all"
+                    ? "尝试清空关键词或切换筛选维度。"
+                    : "完成任意一次框选识题或免权限演示演练后，这里会自动留存原图、OCR、答案与 Token 耗时明细。"}
+                </p>
+                {!(debouncedKw || sourceFilter !== "all" || qtypeFilter !== "all" || quickTab !== "all" || timeRange !== "all") &&
+                  (onTriggerCrop || onTriggerSampleSolve) && (
+                    <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+                      {onTriggerCrop && (
+                        <button
+                          type="button"
+                          onClick={onTriggerCrop}
+                          className="btn-primary flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12px] font-semibold"
+                        >
+                          <Crosshair size={12.5} />
+                          <span>开始框选识题</span>
+                        </button>
+                      )}
+                      {onTriggerSampleSolve && (
+                        <button
+                          type="button"
+                          onClick={onTriggerSampleSolve}
+                          className="btn-secondary flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-medium"
+                        >
+                          <Play size={12} />
+                          <span>演示题图演练</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
               </div>
             ) : (
               listRes.items.map((item) => {
                 const selected = item.id === selectedId;
                 const thumbUrl = thumbs[item.id];
+                const isErr = item.resultSource === "error";
+                const badge = sourceBadgeStyle(item.resultSource, item.usedBackup);
+                const errDiag = isErr ? diagnoseSolveError(item.reason, item.answer) : null;
                 return (
                   <div
                     key={item.id}
@@ -502,48 +563,58 @@ export function HistoryPage({
                         <span
                           className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold"
                           style={{
-                            background: "var(--bg-surface-elevated)",
-                            color: "var(--text-secondary)"
+                            background: isErr ? badge.bg : "var(--bg-surface-elevated)",
+                            color: isErr ? badge.color : "var(--text-secondary)"
                           }}
                         >
-                          {item.qtype || "题目"}
+                          {isErr ? badge.short : item.qtype || "题目"}
                         </span>
                         <span className="truncate text-[12.5px] font-medium">
-                          {item.questionText || item.reason || "（未提取题干）"}
+                          {isErr
+                            ? errDiag?.title || "本次识题未完成"
+                            : item.questionText || item.reason || "（未提取题干）"}
                         </span>
-                        {item.isFavorite && (
+                        {!isErr && item.isFavorite && (
                           <Star size={12} className="shrink-0" style={{ color: "var(--semantic-warning)" }} fill="currentColor" />
                         )}
-                        {item.isWrong && (
+                        {!isErr && item.isWrong && (
                           <Flag size={12} className="shrink-0" style={{ color: "var(--semantic-danger)" }} />
                         )}
                       </div>
 
                       <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px]">
-                        <span
-                          className="rounded px-1.5 py-0.5 font-mono-num font-bold"
-                          style={{
-                            background:
-                              item.resultSource === "error"
-                                ? "var(--semantic-danger-soft)"
-                                : "var(--semantic-success-soft)",
-                            color:
-                              item.resultSource === "error"
-                                ? "var(--semantic-danger)"
-                                : "var(--semantic-success)"
-                          }}
-                        >
-                          {item.answer || "失败"}
-                        </span>
-                        <span style={{ color: "var(--text-secondary)" }}>
-                          {item.displayModel || item.resultSource}
-                          {item.usedBackup ? " (备线)" : ""}
-                        </span>
-                        <span className="font-mono-num" style={{ color: "var(--text-muted)" }}>
-                          {item.totalDurationMs}ms
-                          {item.totalTokens > 0 ? ` · ${item.totalTokens} tok` : " · 0 tok"}
-                          {item.costCny != null ? ` · ¥${item.costCny.toFixed(4)}` : ""}
-                        </span>
+                        {isErr ? (
+                          <span className="truncate" style={{ color: "var(--text-muted)" }}>
+                            {errDiag?.summary || item.reason || "点击右侧查看修复步骤"}
+                          </span>
+                        ) : (
+                          <>
+                            <span
+                              className="rounded px-1.5 py-0.5 font-mono-num font-bold"
+                              style={{
+                                background: "var(--semantic-success-soft)",
+                                color: "var(--semantic-success)"
+                              }}
+                            >
+                              {item.answer || "—"}
+                            </span>
+                            <span
+                              className="rounded px-1.5 py-0.5 text-[10px] font-medium"
+                              style={{ background: badge.bg, color: badge.color }}
+                            >
+                              {badge.short}
+                            </span>
+                            <span style={{ color: "var(--text-secondary)" }}>
+                              {item.displayModel || badge.label}
+                              {item.usedBackup ? " (备线)" : ""}
+                            </span>
+                            <span className="font-mono-num" style={{ color: "var(--text-muted)" }}>
+                              {item.totalDurationMs > 0 ? `${item.totalDurationMs}ms · ` : ""}
+                              {item.totalTokens > 0 ? `${item.totalTokens} tok` : "0 tok"}
+                              {item.costCny != null ? ` · ¥${item.costCny.toFixed(4)}` : ""}
+                            </span>
+                          </>
+                        )}
                         <span className="ml-auto font-mono-num text-[10.5px]" style={{ color: "var(--text-muted)" }}>
                           {formatDateTime(item.createdAt)}
                         </span>
@@ -555,33 +626,37 @@ export function HistoryPage({
                       className="flex shrink-0 items-center gap-1"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <button
-                        type="button"
-                        onClick={() => void handleCopy(item.id, item.answer)}
-                        className="rounded p-1.5 hover:opacity-100"
-                        style={{ color: copiedId === item.id ? "var(--semantic-success)" : "var(--text-muted)" }}
-                        title="复制答案"
-                      >
-                        {copiedId === item.id ? <Check size={13} /> : <Copy size={13} />}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleQuickPatch(item, { isFavorite: !item.isFavorite })}
-                        className="rounded p-1.5"
-                        style={{ color: item.isFavorite ? "var(--semantic-warning)" : "var(--text-muted)" }}
-                        title="收藏/取消"
-                      >
-                        <Star size={13} fill={item.isFavorite ? "currentColor" : "none"} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleQuickPatch(item, { isWrong: !item.isWrong })}
-                        className="rounded p-1.5"
-                        style={{ color: item.isWrong ? "var(--semantic-danger)" : "var(--text-muted)" }}
-                        title="标错/取消"
-                      >
-                        <Flag size={13} />
-                      </button>
+                      {!isErr && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopy(item.id, item.answer)}
+                            className="rounded p-1.5 hover:opacity-100"
+                            style={{ color: copiedId === item.id ? "var(--semantic-success)" : "var(--text-muted)" }}
+                            title="复制答案"
+                          >
+                            {copiedId === item.id ? <Check size={13} /> : <Copy size={13} />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleQuickPatch(item, { isFavorite: !item.isFavorite })}
+                            className="rounded p-1.5"
+                            style={{ color: item.isFavorite ? "var(--semantic-warning)" : "var(--text-muted)" }}
+                            title="收藏/取消"
+                          >
+                            <Star size={13} fill={item.isFavorite ? "currentColor" : "none"} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleQuickPatch(item, { isWrong: !item.isWrong })}
+                            className="rounded p-1.5"
+                            style={{ color: item.isWrong ? "var(--semantic-danger)" : "var(--text-muted)" }}
+                            title="标错/取消"
+                          >
+                            <Flag size={13} />
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 );
@@ -682,22 +757,90 @@ export function HistoryPage({
                 ))}
               </div>
 
-              <div className="max-h-[210px] overflow-y-auto text-[12.5px] leading-relaxed select-text">
-                {drawerTab === "answer" && (
-                  <div className="space-y-2">
-                    <div
-                      className="rounded-lg border px-3 py-2 font-mono-num text-[20px] font-bold"
-                      style={{
-                        background: "var(--bg-surface-elevated)",
-                        borderColor: "var(--border-subtle)",
-                        color: detail.resultSource === "error" ? "var(--semantic-danger)" : "var(--semantic-success)"
-                      }}
-                    >
-                      {detail.answer || "未识别出有效答案"}
+              <div className="max-h-[260px] overflow-y-auto text-[12.5px] leading-relaxed select-text">
+                {drawerTab === "answer" &&
+                  (detail.resultSource === "error" ? (
+                    (() => {
+                      const errDiag = diagnoseSolveError(detail.reason, detail.answer);
+                      return (
+                        <div
+                          className="space-y-2.5 rounded-xl border p-3"
+                          style={{
+                            background: "var(--semantic-danger-soft)",
+                            borderColor: "rgba(255, 123, 123, 0.24)"
+                          }}
+                        >
+                          <div className="flex items-start gap-2">
+                            <AlertCircle
+                              size={15}
+                              className="mt-0.5 shrink-0"
+                              style={{ color: "var(--semantic-danger)" }}
+                            />
+                            <div className="min-w-0">
+                              <div className="text-[13px] font-semibold" style={{ color: "var(--text-primary)" }}>
+                                {errDiag.title}
+                              </div>
+                              <p className="mt-0.5 text-[11.5px]" style={{ color: "var(--text-secondary)" }}>
+                                {errDiag.summary}
+                              </p>
+                            </div>
+                          </div>
+
+                          <ol className="space-y-1 pl-4 text-[11.5px] list-decimal" style={{ color: "var(--text-secondary)" }}>
+                            {errDiag.steps.map((s, idx) => (
+                              <li key={idx}>{s}</li>
+                            ))}
+                          </ol>
+
+                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                            {onNavigate && (errDiag.kind === "no_model" || errDiag.kind === "auth" || errDiag.kind === "network") && (
+                              <button
+                                type="button"
+                                onClick={() => onNavigate("models")}
+                                className="btn-primary flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11.5px] font-semibold"
+                              >
+                                <Cpu size={12} />
+                                <span>配置视觉模型</span>
+                              </button>
+                            )}
+                            {errDiag.kind === "permission" && (
+                              <button
+                                type="button"
+                                onClick={() => void ipc.openScreenCaptureSettings()}
+                                className="btn-primary rounded-lg px-2.5 py-1 text-[11.5px] font-semibold"
+                              >
+                                前往系统设置授权 ↗
+                              </button>
+                            )}
+                            {onSeedMockBank && errDiag.kind === "no_model" && (
+                              <button
+                                type="button"
+                                onClick={() => void onSeedMockBank()}
+                                className="btn-secondary flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11.5px] font-medium"
+                              >
+                                <BookOpen size={12} />
+                                <span>写入 4 题示例库</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()
+                  ) : (
+                    <div className="space-y-2">
+                      <div
+                        className="rounded-lg border px-3 py-2 font-mono-num text-[20px] font-bold"
+                        style={{
+                          background: "var(--bg-surface-elevated)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--semantic-success)"
+                        }}
+                      >
+                        {detail.answer || "—"}
+                      </div>
+                      {detail.reason && <p className="whitespace-pre-wrap">{detail.reason}</p>}
                     </div>
-                    {detail.reason && <p className="whitespace-pre-wrap">{detail.reason}</p>}
-                  </div>
-                )}
+                  ))}
 
                 {drawerTab === "question" && (
                   <div className="space-y-1.5 whitespace-pre-wrap" style={{ color: "var(--text-secondary)" }}>
@@ -719,13 +862,25 @@ export function HistoryPage({
               >
                 <div className="flex items-center justify-between font-semibold">
                   <span>调用遥测与 Token 明细</span>
-                  <span className="font-mono-num" style={{ color: "var(--text-muted)" }}>
-                    端到端 {detail.totalDurationMs}ms
-                  </span>
+                  {detail.totalDurationMs > 0 && (
+                    <span className="font-mono-num" style={{ color: "var(--text-muted)" }}>
+                      端到端 {detail.totalDurationMs}ms
+                    </span>
+                  )}
                 </div>
                 {detail.requestLogs.length === 0 ? (
-                  <div className="mt-1" style={{ color: "var(--semantic-success)" }}>
-                    本地题库命中，未发起外部模型请求（0 Token · ¥0.00）
+                  <div
+                    className="mt-1"
+                    style={{
+                      color:
+                        detail.resultSource === "error"
+                          ? "var(--text-muted)"
+                          : "var(--semantic-success)"
+                    }}
+                  >
+                    {detail.resultSource === "error"
+                      ? "本次未发起外部模型请求（请先按上方诊断建议修复配置或权限后重试）。"
+                      : "本地题库命中，未发起外部模型请求（0 Token · ¥0.00）"}
                   </div>
                 ) : (
                   <div className="mt-1.5 space-y-1">
@@ -863,8 +1018,7 @@ export function HistoryPage({
                     <button
                       type="button"
                       onClick={() => void handleRetryWithModel()}
-                      className="rounded-lg px-3 py-1 text-[11.5px] font-semibold text-white"
-                      style={{ background: "var(--accent-primary)" }}
+                      className="btn-primary rounded-lg px-3 py-1 text-[11.5px] font-semibold"
                     >
                       立即重识
                     </button>
@@ -888,15 +1042,16 @@ export function HistoryPage({
                     <RotateCcw size={12} />
                     <span>换模型重识</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setAddBankOpen(true)}
-                    className="flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium text-white"
-                    style={{ background: "var(--accent-primary)" }}
-                  >
-                    <BookPlus size={12} />
-                    <span>收录到题库</span>
-                  </button>
+                  {detail.resultSource !== "error" && (
+                    <button
+                      type="button"
+                      onClick={() => setAddBankOpen(true)}
+                      className="btn-primary flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium"
+                    >
+                      <BookPlus size={12} />
+                      <span>收录到题库</span>
+                    </button>
+                  )}
                 </div>
 
                 <button

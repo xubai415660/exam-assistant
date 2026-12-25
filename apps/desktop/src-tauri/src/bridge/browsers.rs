@@ -397,7 +397,13 @@ pub fn copy_text_to_clipboard(text: &str) -> bool {
             .spawn()
         {
             if let Some(mut stdin) = child.stdin.take() {
-                let _ = stdin.write_all(text.as_bytes());
+                // 使用带 BOM 的 UTF-16LE 避免中文 Windows OEM/CP936 下路径乱码
+                let mut utf16_bytes = Vec::with_capacity(2 + text.len() * 2);
+                utf16_bytes.extend_from_slice(&[0xFF, 0xFE]);
+                for unit in text.encode_utf16() {
+                    utf16_bytes.extend_from_slice(&unit.to_le_bytes());
+                }
+                let _ = stdin.write_all(&utf16_bytes);
             }
             return child.wait().map(|s| s.success()).unwrap_or(false);
         }

@@ -1702,7 +1702,7 @@ testWebhookBtn.addEventListener("click", async () => {
     } else {
       const runtimeError = chrome.runtime.lastError;
       setHealthLight(hChanDot, hChanTxt, "err", "接收端未连接");
-      setStatus(runtimeError?.message || "推送失败：请先运行 anti-record-receiver 启动脚本后再测试。", "err");
+      setStatus(runtimeError?.message || "推送失败：请先启动知微桌面端并确认「多端协同」18765 手机接收服务处于运行中。", "err");
     }
   });
 });

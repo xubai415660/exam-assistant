@@ -284,8 +284,7 @@ export function AddToBankModal({
             type="button"
             disabled={saving || banks.length === 0}
             onClick={() => void handleCommit()}
-            className="rounded-lg px-4 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50"
-            style={{ background: "var(--accent-primary)" }}
+            className="btn-primary rounded-lg px-4 py-1.5 text-[12px] font-semibold disabled:opacity-50"
           >
             {saving ? "收录中…" : "确认入库并刷新索引"}
           </button>

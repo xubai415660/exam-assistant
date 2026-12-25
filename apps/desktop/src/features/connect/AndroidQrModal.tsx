@@ -225,8 +225,7 @@ export function AndroidQrModal({
               type="button"
               disabled={!isRunning || testBusy}
               onClick={() => void handleTestPush()}
-              className="flex flex-1 items-center justify-center gap-1 rounded-lg px-3 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50"
-              style={{ background: "var(--accent-primary)" }}
+              className="btn-primary flex flex-1 items-center justify-center gap-1 rounded-lg px-3 py-1.5 text-[12px] font-semibold disabled:opacity-50"
             >
               <Send size={12} />
               <span>{testBusy ? "推送中…" : "测试推送"}</span>

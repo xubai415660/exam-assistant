@@ -9,12 +9,15 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FlaskConical,
+  HelpCircle,
   History,
   Monitor,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
-  QrCode,
+  Pin,
+  Play,
   Radio,
   RefreshCw,
   Send,
@@ -22,8 +25,10 @@ import {
   Shield,
   ShieldAlert,
   Smartphone,
+  Sparkles,
   Stethoscope,
   Sun,
+  X,
   Zap
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -46,7 +51,7 @@ import {
   type ThemeMode,
   type WatchStateSnapshot
 } from "./lib/ipc";
-import { applyDocumentTheme, watchSystemTheme } from "./lib/theme";
+import { applyDocumentTheme, DEFAULT_THEME_MODE, watchSystemTheme } from "./lib/theme";
 import { BanksPage } from "./features/banks/BanksPage";
 import { AndroidQrModal } from "./features/connect/AndroidQrModal";
 import { ConnectPage } from "./features/connect/ConnectPage";
@@ -60,22 +65,43 @@ import { UsagePage } from "./features/usage/UsagePage";
 import { WorkspacePage, type LiveSolveViewState } from "./features/workspace/WorkspacePage";
 
 type NavKey = "workspace" | "history" | "banks" | "models" | "usage" | "connect" | "settings";
+type TopPopover = "env" | "health" | "solve" | "shortcuts" | null;
+type EnvTab = "banks" | "models" | "connect";
 
-const NAV_ITEMS: Array<{ key: NavKey; label: string; badge?: string; icon: typeof Zap }> = [
-  { key: "workspace", label: "识题工作台", icon: Zap },
-  { key: "history", label: "识题记录", icon: History },
-  { key: "banks", label: "题库中心", icon: BookOpen },
-  { key: "models", label: "模型与路由", icon: Cpu },
-  { key: "usage", label: "用量统计", icon: BarChart3 },
-  { key: "connect", label: "多端协同", icon: ArrowLeftRight },
-  { key: "settings", label: "设置与生态", icon: Settings }
+interface NavGroup {
+  title?: string;
+  items: Array<{ key: NavKey; label: string; icon: typeof Zap }>;
+}
+
+const NAV_GROUPS: NavGroup[] = [
+  {
+    items: [
+      { key: "workspace", label: "识题工作台", icon: Zap },
+      { key: "history", label: "识题记录", icon: History }
+    ]
+  },
+  {
+    title: "知识与观测",
+    items: [
+      { key: "banks", label: "题库中心", icon: BookOpen },
+      { key: "models", label: "模型与路由", icon: Cpu },
+      { key: "usage", label: "用量统计", icon: BarChart3 }
+    ]
+  },
+  {
+    title: "协同与系统",
+    items: [
+      { key: "connect", label: "多端协同", icon: ArrowLeftRight },
+      { key: "settings", label: "设置与生态", icon: Settings }
+    ]
+  }
 ];
 
 export default function App() {
   const [nav, setNav] = useState<NavKey>("workspace");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [themeMode, setThemeMode] = useState<ThemeMode>("system");
-  const themeRef = useRef<ThemeMode>("system");
+  const [themeMode, setThemeMode] = useState<ThemeMode>(DEFAULT_THEME_MODE);
+  const themeRef = useRef<ThemeMode>(DEFAULT_THEME_MODE);
   const latestReqRef = useRef<number>(0);
 
   const [diag, setDiag] = useState<SystemDiagnostics | null>(null);
@@ -90,10 +116,8 @@ export default function App() {
   const [focusedHistoryId, setFocusedHistoryId] = useState<string | null>(null);
   const [liveSolve, setLiveSolve] = useState<LiveSolveViewState | null>(null);
 
-  const [bankMenuOpen, setBankMenuOpen] = useState(false);
-  const [modelMenuOpen, setModelMenuOpen] = useState(false);
-  const [healthMenuOpen, setHealthMenuOpen] = useState(false);
-  const [connectMenuOpen, setConnectMenuOpen] = useState(false);
+  const [openPopover, setOpenPopover] = useState<TopPopover>(null);
+  const [envTab, setEnvTab] = useState<EnvTab>("models");
   const [healthReport, setHealthReport] = useState<HealthCheckReport | null>(null);
   const [healthBusy, setHealthBusy] = useState(false);
   const [bridgeStatus, setBridgeStatus] = useState<BridgeStatusSnapshot | null>(null);
@@ -110,6 +134,19 @@ export default function App() {
     () => (diag?.os ?? (navigator.platform.toLowerCase().includes("mac") ? "macos" : "windows")) === "macos",
     [diag]
   );
+
+  const shortcutItems = useMemo(() => {
+    const p = isMac ? "⌥⇧" : "Alt+Shift+";
+    return [
+      { key: `${p}1`, label: "立即识题（监控区/全屏）" },
+      { key: `${p}2`, label: "跨屏框选识题" },
+      { key: `${p}3`, label: "老板键（0ms 隐身/恢复）" },
+      { key: `${p}4`, label: "浮窗切换纯答案/含解析" },
+      { key: `${p}5`, label: "开关自动监测" },
+      { key: `${p}6`, label: "显隐防录屏浮窗" },
+      { key: `${p}R`, label: "划定固定监控区" }
+    ];
+  }, [isMac]);
 
   const refreshRecentHistory = async () => {
     if (!isTauriRuntime()) return;
@@ -193,7 +230,7 @@ export default function App() {
       }
       setHistoryRefreshSignal((v) => v + 1);
       setDiagError("");
-      const savedTheme = next.hud.themeMode || "system";
+      const savedTheme = next.hud.themeMode || DEFAULT_THEME_MODE;
       themeRef.current = savedTheme;
       setThemeMode(savedTheme);
       applyDocumentTheme(savedTheme);
@@ -218,36 +255,49 @@ export default function App() {
 
   const handleQuickSelectModel = async (providerId: string, modelId: string) => {
     if (!isTauriRuntime() || !activeRoute) return;
-    const saved = await ipc.setActiveRoute(
-      { ...activeRoute.primary, providerId, modelId },
-      activeRoute.backupEnabled,
-      activeRoute.backup
-    );
-    setActiveRoute(saved);
+    try {
+      const saved = await ipc.setActiveRoute(
+        { ...activeRoute.primary, providerId, modelId },
+        activeRoute.backupEnabled,
+        activeRoute.backup
+      );
+      setActiveRoute(saved);
+    } catch (err) {
+      setDiagError(`切换主线模型失败：${String(err)}`);
+    }
   };
 
   const handleQuickEffortChange = async (effort: ReasoningEffort) => {
     if (!isTauriRuntime() || !activeRoute) return;
-    const saved = await ipc.setActiveRoute(
-      { ...activeRoute.primary, reasoningEffort: effort },
-      activeRoute.backupEnabled,
-      activeRoute.backup
-    );
-    setActiveRoute(saved);
+    try {
+      const saved = await ipc.setActiveRoute(
+        { ...activeRoute.primary, reasoningEffort: effort },
+        activeRoute.backupEnabled,
+        activeRoute.backup
+      );
+      setActiveRoute(saved);
+    } catch (err) {
+      setDiagError(`调整思考档位失败：${String(err)}`);
+    }
   };
 
   const handleQuickToggleBackup = async () => {
     if (!isTauriRuntime() || !activeRoute) return;
-    const saved = await ipc.setActiveRoute(
-      activeRoute.primary,
-      !activeRoute.backupEnabled,
-      activeRoute.backup
-    );
-    setActiveRoute(saved);
+    try {
+      const saved = await ipc.setActiveRoute(
+        activeRoute.primary,
+        !activeRoute.backupEnabled,
+        activeRoute.backup
+      );
+      setActiveRoute(saved);
+    } catch (err) {
+      setDiagError(`切换备线容灾失败：${String(err)}`);
+    }
   };
 
   const handleTriggerCrop = async (purpose: "solve" | "watch_region", forceModel = false) => {
     if (!isTauriRuntime()) return;
+    setOpenPopover(null);
     try {
       await ipc.openCropOverlay(purpose, forceModel);
     } catch (err) {
@@ -257,8 +307,40 @@ export default function App() {
 
   const handleTriggerQuickSolve = async (forceModel = false) => {
     if (!isTauriRuntime()) return;
+    setOpenPopover(null);
     try {
       await ipc.triggerSolve("quick", { forceModel });
+    } catch (err) {
+      setDiagError(String(err));
+    }
+  };
+
+  const handleTriggerSampleSolve = async (forceModel = false) => {
+    if (!isTauriRuntime()) return;
+    setOpenPopover(null);
+    setNav("workspace");
+    try {
+      await ipc.triggerSolve("sample", { forceModel });
+    } catch (err) {
+      setDiagError(String(err));
+    }
+  };
+
+  const handleOpenMockExam = async () => {
+    if (!isTauriRuntime()) return;
+    setOpenPopover(null);
+    try {
+      await ipc.openMockExamWindow();
+    } catch (err) {
+      setDiagError(String(err));
+    }
+  };
+
+  const handleSeedMockBank = async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      await ipc.seedMockExamBank();
+      await refreshDiagnostics();
     } catch (err) {
       setDiagError(String(err));
     }
@@ -272,6 +354,10 @@ export default function App() {
 
   const handleToggleWatch = async () => {
     if (!isTauriRuntime()) return;
+    if (!watchState?.hasRegion) {
+      await handleTriggerCrop("watch_region", false);
+      return;
+    }
     try {
       const next = !(watchState?.enabled ?? false);
       const snap = await ipc.setWatchEnabled(next);
@@ -292,14 +378,29 @@ export default function App() {
   };
 
   useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenPopover(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
     applyDocumentTheme(themeRef.current);
     const stopWatch = watchSystemTheme(() => themeRef.current);
     void refreshDiagnostics();
 
     if (!isTauriRuntime()) return stopWatch;
+    let disposed = false;
     const unsubs: Array<() => void> = [];
     const bind = (p: Promise<() => void>) => {
-      void p.then((fn) => unsubs.push(fn));
+      void p.then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unsubs.push(fn);
+        }
+      });
     };
 
     bind(
@@ -396,7 +497,6 @@ export default function App() {
         if (ev.requestId < latestReqRef.current) return;
         latestReqRef.current = ev.requestId;
         setLiveSolve(null);
-        setDiagError(ev.error);
         void refreshRecentHistory();
       })
     );
@@ -434,6 +534,7 @@ export default function App() {
     );
 
     return () => {
+      disposed = true;
       stopWatch();
       unsubs.forEach((fn) => fn());
     };
@@ -444,25 +545,44 @@ export default function App() {
     setThemeMode(mode);
     applyDocumentTheme(mode);
     if (isTauriRuntime()) {
-      const snap = await ipc.setTheme(mode);
-      setDiag((prev) => (prev ? { ...prev, hud: snap } : prev));
+      try {
+        const snap = await ipc.setTheme(mode);
+        setDiag((prev) => (prev ? { ...prev, hud: snap } : prev));
+      } catch (err) {
+        setDiagError(`切换外观主题失败：${String(err)}`);
+      }
     }
   };
 
   const handleToggleHud = async () => {
     if (!isTauriRuntime()) return;
-    const snap = await ipc.toggleHud();
-    setDiag((prev) => (prev ? { ...prev, hud: snap } : prev));
+    try {
+      const snap = await ipc.toggleHud();
+      setDiag((prev) => (prev ? { ...prev, hud: snap } : prev));
+    } catch (err) {
+      setDiagError(`切换防录屏浮窗失败：${String(err)}`);
+    }
+  };
+
+  const handleQuickToggleBank = async (bank: BankSummary) => {
+    if (!isTauriRuntime()) return;
+    await ipc.toggleBankEnabled(bank.id, !bank.enabled);
+    await refreshBanks();
   };
 
   const hudProtected = diag?.hud.sharingProtected ?? true;
   const hudVisible = diag?.hud.visible ?? false;
   const enabledBanksCount = banks.filter((b) => b.enabled).length;
   const enabledQuestionsCount = banks.filter((b) => b.enabled).reduce((s, b) => s + b.totalCount, 0);
+  const totalConnected = (bridgeStatus?.onlineCount ?? 0) + (receiverStatus?.onlineClients ?? 0);
+
   const activePrimaryProvider = useMemo(
     () => providers.find((p) => p.id === activeRoute?.primary.providerId) ?? null,
     [providers, activeRoute]
   );
+  const modelReady = Boolean(activePrimaryProvider?.hasKey && activeRoute?.primary.modelId);
+  const anySolverReady = modelReady || enabledQuestionsCount > 0;
+
   const quickSelectableModels = useMemo(() => {
     const items: Array<{
       providerId: string;
@@ -490,859 +610,1047 @@ export default function App() {
     return items.sort((a, b) => Number(b.hasKey) - Number(a.hasKey));
   }, [providers]);
 
-  const openTopMenu = (which: "bank" | "model" | "health" | "connect") => {
-    setBankMenuOpen(which === "bank" ? (v) => !v : false);
-    setModelMenuOpen(which === "model" ? (v) => !v : false);
-    setHealthMenuOpen(which === "health" ? (v) => !v : false);
-    setConnectMenuOpen(which === "connect" ? (v) => !v : false);
-  };
+  const envSummaryText = useMemo(() => {
+    const parts: string[] = [];
+    if (enabledBanksCount > 0) {
+      parts.push(`题库 ${enabledBanksCount}`);
+    }
+    if (modelReady && activeRoute?.primary.modelId) {
+      parts.push(activeRoute.primary.modelId);
+    }
+    if (parts.length === 0) return "待配置模型或题库";
+    return parts.join(" · ");
+  }, [enabledBanksCount, modelReady, activeRoute]);
 
-  const handleQuickToggleBank = async (bank: BankSummary) => {
-    if (!isTauriRuntime()) return;
-    await ipc.toggleBankEnabled(bank.id, !bank.enabled);
-    await refreshBanks();
-  };
+  const healthDotColor =
+    healthReport?.overall === "ok"
+      ? "var(--semantic-success)"
+      : healthReport?.overall === "warn"
+        ? "var(--semantic-warning)"
+        : healthReport?.overall === "error"
+          ? "var(--semantic-danger)"
+          : null;
 
   return (
     <div
-      className="flex h-full w-full flex-col select-none"
+      className="flex h-full w-full select-none overflow-hidden"
       style={{ background: "var(--bg-app-window)" }}
     >
-      {/* 顶栏（一体化可拖拽 Liquid Glass Shell） */}
-      <header
-        data-tauri-drag-region
-        className="glass-shell flex h-[48px] shrink-0 items-center justify-between gap-2 border-b px-3"
+      {/* 弹出层透明遮罩（点击任意空白处关闭所有顶部/快捷键浮层） */}
+      {openPopover && (
+        <div
+          className="fixed inset-0 z-30"
+          onClick={() => setOpenPopover(null)}
+        />
+      )}
+
+      {/* 左侧一体化磨砂侧栏（232px / 64px，macOS 交通灯自然融入顶部） */}
+      <aside
+        className="glass-sidebar relative flex shrink-0 flex-col justify-between border-r transition-[width] duration-150"
         style={{
-          borderColor: "var(--border-subtle)",
-          paddingLeft: isMac ? "82px" : "14px"
+          width: sidebarCollapsed ? "64px" : "232px",
+          borderColor: "var(--border-subtle)"
         }}
       >
-        <div data-tauri-drag-region className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setSidebarCollapsed((v) => !v)}
-            className="flex h-7 w-7 items-center justify-center rounded-lg border transition-colors hover:opacity-90"
+        <div className="flex min-h-0 flex-1 flex-col">
+          {/* 侧栏顶部：交通灯安全区 + 折叠键 */}
+          <div
+            data-tauri-drag-region
+            className="flex shrink-0 items-center justify-end px-2.5"
             style={{
-              background: "var(--bg-surface-elevated)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-secondary)"
+              height: sidebarCollapsed && isMac ? "74px" : "48px",
+              paddingTop: sidebarCollapsed && isMac ? "34px" : "0px",
+              paddingLeft: !sidebarCollapsed && isMac ? "78px" : "10px"
             }}
-            title="折叠/展开侧栏"
           >
-            {sidebarCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
-          </button>
-
-          <div data-tauri-drag-region className="flex items-center gap-1.5">
-            <span className="text-[13.5px] font-semibold tracking-tight">知微 · Lucid</span>
-            <span
-              className="hidden rounded-full border px-2 py-0.5 font-mono-num text-[10px] font-medium xl:inline-block"
-              style={{
-                background: "var(--accent-soft)",
-                borderColor: "transparent",
-                color: "var(--accent-primary)"
-              }}
-            >
-              v1.0 Desktop
-            </span>
-          </div>
-        </div>
-
-        {/* 顶栏右侧快捷胶囊与高频动作 */}
-        <div className="relative flex items-center gap-1.5">
-          {/* 全局题库速选胶囊 */}
-          <div className="relative">
             <button
               type="button"
-              onClick={() => openTopMenu("bank")}
-              className="flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-medium transition-colors"
-              style={{
-                background: enabledBanksCount > 0 ? "var(--accent-soft)" : "var(--bg-surface-elevated)",
-                borderColor: "var(--border-subtle)",
-                color: enabledBanksCount > 0 ? "var(--accent-primary)" : "var(--text-secondary)"
-              }}
+              onClick={() => setSidebarCollapsed((v) => !v)}
+              className="btn-ghost flex h-7 w-7 items-center justify-center rounded-lg"
+              title={sidebarCollapsed ? "展开侧栏" : "折叠侧栏"}
             >
-              <BookOpen size={11.5} />
-              <span className="hidden md:inline">
-                {banks.length === 0
-                  ? "未导题库"
-                  : `题库 ${enabledBanksCount}/${banks.length} (${enabledQuestionsCount})`}
-              </span>
-              <ChevronDown size={10.5} />
+              {sidebarCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
             </button>
+          </div>
 
-            {bankMenuOpen && (
-              <div
-                className="glass-hud absolute right-0 top-[34px] z-40 w-[264px] rounded-xl p-2"
-                style={{ background: "var(--bg-surface)" }}
-              >
-                <div
-                  className="flex items-center justify-between border-b px-2 pb-1.5 text-[11px] font-semibold"
-                  style={{ borderColor: "var(--border-subtle)", color: "var(--text-muted)" }}
-                >
-                  <span>勾选生效题库（实时重建索引）</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setBankMenuOpen(false);
-                      setNav("banks");
-                    }}
-                    style={{ color: "var(--accent-primary)" }}
+          {/* 品牌标识（移除硬编码 v1.0 Desktop） */}
+          {!sidebarCollapsed && (
+            <div data-tauri-drag-region className="flex items-center gap-2 px-4 pb-3 pt-0.5">
+              <img
+                src="/logo.png"
+                alt="知微 · Lucid"
+                className="h-5 w-5 rounded-md object-contain"
+              />
+              <span className="text-[13.5px] font-semibold tracking-tight">知微 · Lucid</span>
+            </div>
+          )}
+
+          {/* 三组语义导航 */}
+          <nav className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-2.5 pb-2">
+            {NAV_GROUPS.map((group, gIdx) => (
+              <div key={group.title || `core-${gIdx}`} className="flex flex-col gap-0.5">
+                {group.title && !sidebarCollapsed && (
+                  <div
+                    className="px-2.5 pb-1 pt-0.5 text-[10.5px] font-medium tracking-wide"
+                    style={{ color: "var(--text-muted)" }}
                   >
-                    管理 ↗
-                  </button>
-                </div>
-                <div className="mt-1.5 max-h-56 space-y-1 overflow-y-auto">
-                  {banks.length === 0 ? (
+                    {group.title}
+                  </div>
+                )}
+                {group.items.map(({ key, label, icon: Icon }) => {
+                  const active = nav === key;
+                  const showModelPending = key === "models" && !modelReady;
+                  const showConnectOnline = key === "connect" && totalConnected > 0;
+                  const countBadge =
+                    key === "history" && totalHistoryCount > 0
+                      ? String(totalHistoryCount)
+                      : key === "banks" && banks.length > 0
+                        ? String(banks.length)
+                        : null;
+
+                  return (
                     <button
+                      key={key}
                       type="button"
                       onClick={() => {
-                        setBankMenuOpen(false);
-                        setNav("banks");
+                        setNav(key);
+                        setOpenPopover(null);
                       }}
-                      className="w-full rounded-lg py-3 text-center text-[12px]"
-                      style={{ color: "var(--accent-primary)" }}
-                    >
-                      前往题库中心导入第一份题库 →
-                    </button>
-                  ) : (
-                    banks.map((b) => (
-                      <label
-                        key={b.id}
-                        className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-[12px] hover:opacity-90"
-                        style={{ background: "var(--bg-surface-elevated)" }}
-                      >
-                        <div className="flex min-w-0 items-center gap-2">
-                          <input
-                            type="checkbox"
-                            checked={b.enabled}
-                            onChange={() => void handleQuickToggleBank(b)}
-                          />
-                          <span className="truncate font-medium">{b.name}</span>
-                        </div>
-                        <span className="shrink-0 font-mono-num text-[11px]" style={{ color: "var(--text-muted)" }}>
-                          {b.totalCount}题
-                        </span>
-                      </label>
-                    ))
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* 全局模型速选胶囊 */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => openTopMenu("model")}
-              className="flex max-w-[200px] items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-medium transition-colors"
-              style={{
-                background: activePrimaryProvider?.hasKey
-                  ? "var(--bg-surface)"
-                  : "var(--semantic-warning-soft)",
-                borderColor: "var(--border-subtle)",
-                color: activePrimaryProvider?.hasKey ? "var(--text-primary)" : "var(--semantic-warning)"
-              }}
-              title="点击快速切换主模型、思考档位与备线状态"
-            >
-              <Cpu size={11.5} style={{ color: "var(--accent-primary)" }} className="shrink-0" />
-              <span className="truncate font-mono-num">
-                {activeRoute?.primary.modelId || "未选模型"}
-              </span>
-              <span
-                className="shrink-0 rounded px-1 text-[9.5px]"
-                style={{ background: "var(--accent-soft)", color: "var(--accent-primary)" }}
-              >
-                {effortLabel(activeRoute?.primary.reasoningEffort)}
-              </span>
-              {activeRoute?.backupEnabled && (
-                <span
-                  className="h-1.5 w-1.5 shrink-0 rounded-full"
-                  style={{ background: "var(--semantic-success)" }}
-                  title="备线容灾已就绪"
-                />
-              )}
-              <ChevronDown size={10.5} className="shrink-0" />
-            </button>
-
-            {modelMenuOpen && (
-              <div
-                className="glass-hud absolute right-0 top-[34px] z-40 w-[320px] rounded-xl p-2.5"
-                style={{ background: "var(--bg-surface)" }}
-              >
-                <div
-                  className="flex items-center justify-between border-b px-1 pb-2 text-[11px] font-semibold"
-                  style={{ borderColor: "var(--border-subtle)", color: "var(--text-muted)" }}
-                >
-                  <span>主模型速选与思考档位</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setModelMenuOpen(false);
-                      setNav("models");
-                    }}
-                    style={{ color: "var(--accent-primary)" }}
-                  >
-                    模型中心 ↗
-                  </button>
-                </div>
-
-                <div className="mt-2">
-                  <div className="mb-1 flex items-center justify-between text-[11px]" style={{ color: "var(--text-muted)" }}>
-                    <span>思考强度</span>
-                    <button
-                      type="button"
-                      onClick={() => void handleQuickToggleBackup()}
-                      className="text-[11px] font-medium"
+                      title={sidebarCollapsed ? label : undefined}
+                      className="group relative flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-[12.5px] font-medium transition-colors"
                       style={{
-                        color: activeRoute?.backupEnabled ? "var(--semantic-success)" : "var(--text-secondary)"
+                        background: active ? "var(--sidebar-accent)" : "transparent",
+                        color: active ? "var(--sidebar-accent-fg)" : "var(--text-secondary)"
                       }}
                     >
-                      备线容灾：{activeRoute?.backupEnabled ? "已开启" : "已关闭"}
-                    </button>
-                  </div>
-                  <div
-                    className="grid grid-cols-7 gap-0.5 rounded-lg border p-0.5"
-                    style={{ background: "var(--bg-surface-elevated)", borderColor: "var(--border-subtle)" }}
-                  >
-                    {EFFORT_OPTIONS.map((opt) => {
-                      const active = (activeRoute?.primary.reasoningEffort || "") === opt.value;
-                      return (
-                        <button
-                          key={opt.value || "default"}
-                          type="button"
-                          onClick={() => void handleQuickEffortChange(opt.value)}
-                          className="rounded py-1 text-[10.5px] font-medium"
-                          style={{
-                            background: active ? "var(--bg-surface)" : "transparent",
-                            color: active ? "var(--accent-primary)" : "var(--text-secondary)"
-                          }}
-                        >
-                          {opt.shortLabel}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="mt-2 max-h-56 space-y-1 overflow-y-auto pr-0.5">
-                  {quickSelectableModels.map((item) => {
-                    const isCurrent =
-                      activeRoute?.primary.providerId === item.providerId &&
-                      activeRoute?.primary.modelId === item.modelId;
-                    return (
-                      <button
-                        key={`${item.providerId}:${item.modelId}`}
-                        type="button"
-                        onClick={() => {
-                          void handleQuickSelectModel(item.providerId, item.modelId);
-                          setModelMenuOpen(false);
-                        }}
-                        className="flex w-full items-center justify-between gap-2 rounded-lg border px-2 py-1.5 text-left text-[11.5px] transition-colors"
+                      <Icon
+                        size={15}
+                        className="shrink-0"
                         style={{
-                          background: isCurrent ? "var(--accent-soft)" : "var(--bg-surface-elevated)",
-                          borderColor: isCurrent ? "var(--accent-primary)" : "transparent",
-                          color: isCurrent ? "var(--accent-primary)" : "var(--text-primary)"
+                          color: active ? "var(--sidebar-accent-fg)" : "var(--text-muted)"
                         }}
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
+                      />
+                      {!sidebarCollapsed && (
+                        <>
+                          <span className="truncate">{label}</span>
+                          {showModelPending && (
                             <span
-                              className="h-1.5 w-1.5 shrink-0 rounded-full"
+                              className="ml-auto rounded-full px-1.5 py-0.5 text-[10px] font-medium"
                               style={{
-                                background: item.hasKey ? "var(--semantic-success)" : "var(--border-strong)"
+                                background: "var(--semantic-warning-soft)",
+                                color: "var(--semantic-warning)"
                               }}
-                            />
-                            <span className="truncate font-mono-num font-medium">{item.modelId}</span>
-                          </div>
-                          <span className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>
-                            {item.providerName}
-                            {!item.hasKey ? " · 未配 Key" : ""}
-                          </span>
-                        </div>
-                        {item.latencyMs != null && (
-                          <span className="shrink-0 font-mono-num text-[10.5px]" style={{ color: "var(--text-muted)" }}>
-                            {item.latencyMs}ms
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
+                            >
+                              待配
+                            </span>
+                          )}
+                          {showConnectOnline && (
+                            <span
+                              className="ml-auto flex items-center gap-1 font-mono-num text-[10.5px] font-medium"
+                              style={{ color: "var(--semantic-success)" }}
+                            >
+                              <span
+                                className="h-1.5 w-1.5 rounded-full"
+                                style={{ background: "var(--semantic-success)" }}
+                              />
+                              <span>{totalConnected}</span>
+                            </span>
+                          )}
+                          {!showModelPending && !showConnectOnline && countBadge && (
+                            <span
+                              className="ml-auto font-mono-num text-[10.5px]"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {countBadge}
+                            </span>
+                          )}
+                        </>
+                      )}
+                      {sidebarCollapsed && (showModelPending || showConnectOnline) && (
+                        <span
+                          className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full"
+                          style={{
+                            background: showConnectOnline
+                              ? "var(--semantic-success)"
+                              : "var(--semantic-warning)"
+                          }}
+                        />
+                      )}
+                    </button>
+                  );
+                })}
               </div>
-            )}
-          </div>
+            ))}
+          </nav>
+        </div>
 
-          {/* 全局多端协同微胶囊（18766 插件 + 18765 手机就地亮码浮层，不打断当前页面） */}
-          <div className="relative">
+        {/* 侧栏底部紧凑两行锚点：防录屏状态 + [?] 快捷键速查气泡 + 三态外观切换 */}
+        <div
+          className="relative shrink-0 border-t p-2.5"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          {openPopover === "shortcuts" && (
+            <div
+              className="glass-popover absolute bottom-[calc(100%+8px)] left-2.5 z-40 w-[280px] rounded-xl p-3"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div
+                className="flex items-center justify-between border-b pb-2 text-[12px] font-semibold"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <span>全局快捷键速查</span>
+                <button
+                  type="button"
+                  onClick={() => setOpenPopover(null)}
+                  className="btn-ghost flex h-5 w-5 items-center justify-center rounded"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+              <div className="mt-2 space-y-1.5">
+                {shortcutItems.map((item) => (
+                  <div
+                    key={item.key}
+                    className="flex items-center justify-between gap-2 text-[11.5px]"
+                  >
+                    <span style={{ color: "var(--text-secondary)" }}>{item.label}</span>
+                    <kbd
+                      className="shrink-0 rounded border px-1.5 py-0.5 font-mono-num text-[10.5px]"
+                      style={{
+                        background: "var(--bg-surface-elevated)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)"
+                      }}
+                    >
+                      {item.key}
+                    </kbd>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {sidebarCollapsed ? (
+            <div className="flex flex-col items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setNav("settings")}
+                title={hudProtected ? "防录屏保护已开启" : "防录屏保护已关闭"}
+                className="btn-ghost flex h-8 w-8 items-center justify-center rounded-lg"
+              >
+                {hudProtected ? (
+                  <Shield size={14} style={{ color: "var(--semantic-success)" }} />
+                ) : (
+                  <ShieldAlert size={14} style={{ color: "var(--semantic-warning)" }} />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setOpenPopover((v) => (v === "shortcuts" ? null : "shortcuts"))}
+                title="查看全局快捷键"
+                className="btn-ghost flex h-8 w-8 items-center justify-center rounded-lg"
+              >
+                <HelpCircle size={14} />
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void handleThemeSwitch(
+                    themeMode === "dark" ? "light" : themeMode === "light" ? "system" : "dark"
+                  )
+                }
+                title={`切换外观（当前：${themeMode === "dark" ? "深色" : themeMode === "light" ? "浅色" : "跟随系统"}）`}
+                className="btn-ghost flex h-8 w-8 items-center justify-center rounded-lg"
+              >
+                {themeMode === "dark" ? (
+                  <Moon size={13.5} />
+                ) : themeMode === "light" ? (
+                  <Sun size={13.5} />
+                ) : (
+                  <Monitor size={13.5} />
+                )}
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-1.5 px-1 text-[11.5px]">
+                <span className="flex min-w-0 items-center gap-1.5 font-medium">
+                  {hudProtected ? (
+                    <Shield size={13} className="shrink-0" style={{ color: "var(--semantic-success)" }} />
+                  ) : (
+                    <ShieldAlert size={13} className="shrink-0" style={{ color: "var(--semantic-warning)" }} />
+                  )}
+                  <span
+                    className="truncate"
+                    style={{
+                      color: hudProtected ? "var(--text-secondary)" : "var(--semantic-warning)"
+                    }}
+                  >
+                    {hudProtected ? "防录屏 · 已保护" : "防录屏 · 未保护"}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setOpenPopover((v) => (v === "shortcuts" ? null : "shortcuts"))}
+                  className="btn-ghost flex h-6 w-6 shrink-0 items-center justify-center rounded-md"
+                  title="查看完整全局快捷键"
+                >
+                  <HelpCircle size={13} />
+                </button>
+              </div>
+
+              {/* 静谧三态外观切换 */}
+              <div
+                className="grid grid-cols-3 gap-0.5 rounded-lg border p-0.5"
+                style={{
+                  background: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)"
+                }}
+              >
+                {(
+                  [
+                    { key: "dark", label: "深色", icon: Moon },
+                    { key: "light", label: "浅色", icon: Sun },
+                    { key: "system", label: "系统", icon: Monitor }
+                  ] as const
+                ).map(({ key, label, icon: Icon }) => {
+                  const active = themeMode === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => void handleThemeSwitch(key)}
+                      className="flex h-6 items-center justify-center gap-1 rounded-md text-[11px] font-medium transition-colors"
+                      style={{
+                        background: active ? "var(--sidebar-accent)" : "transparent",
+                        color: active ? "var(--sidebar-accent-fg)" : "var(--text-muted)"
+                      }}
+                    >
+                      <Icon size={11} />
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      </aside>
+
+      {/* 右侧沉静工作区：48px 极简语境顶栏（≤ 4 视觉单元）+ 主画布 */}
+      <div className="flex min-w-0 flex-1 flex-col" style={{ background: "var(--bg-canvas)" }}>
+        <header
+          data-tauri-drag-region
+          className="flex h-[48px] shrink-0 items-center justify-between gap-3 border-b px-4"
+          style={{
+            borderColor: "var(--border-subtle)",
+            background: "var(--bg-canvas)",
+            paddingLeft: sidebarCollapsed && isMac ? "20px" : "16px"
+          }}
+        >
+          {/* 单元 1：合并后的「当前环境与协同微胶囊」 */}
+          <div className="relative min-w-0">
             <button
               type="button"
-              onClick={() => openTopMenu("connect")}
-              className="flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-medium transition-colors"
-              style={{
-                background:
-                  (bridgeStatus?.onlineCount ?? 0) > 0 || (receiverStatus?.onlineClients ?? 0) > 0
-                    ? "var(--semantic-success-soft)"
-                    : "var(--bg-surface-elevated)",
-                borderColor: "var(--border-subtle)",
-                color:
-                  (bridgeStatus?.onlineCount ?? 0) > 0 || (receiverStatus?.onlineClients ?? 0) > 0
-                    ? "var(--semantic-success)"
-                    : "var(--text-secondary)"
+              onClick={() => {
+                setOpenPopover((v) => (v === "env" ? null : "env"));
+                if (!modelReady && banks.length === 0) setEnvTab("models");
+                else if (enabledBanksCount > 0 && !modelReady) setEnvTab("banks");
               }}
-              title="多端协同：点击就地展开安卓扫码二维码与插件同步状态"
+              className="flex max-w-[300px] items-center gap-2 rounded-full border px-3 py-1 text-[11.5px] font-medium transition-colors"
+              style={{
+                background: anySolverReady ? "var(--bg-surface)" : "var(--semantic-warning-soft)",
+                borderColor: anySolverReady ? "var(--border-subtle)" : "transparent",
+                color: anySolverReady ? "var(--text-primary)" : "var(--semantic-warning)"
+              }}
+              title="点击快速管理生效题库、主/备模型与手机/插件协同"
             >
-              <QrCode size={11.5} />
-              <span className="hidden lg:inline font-mono-num">
-                {(receiverStatus?.onlineClients ?? 0) > 0
-                  ? `手机 ${receiverStatus?.onlineClients} 台`
-                  : (bridgeStatus?.onlineCount ?? 0) > 0
-                    ? `插件 ${bridgeStatus?.onlineCount}`
-                    : "扫码 / 插件"}
-              </span>
-              <ChevronDown size={10.5} />
+              <span
+                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                style={{
+                  background: anySolverReady ? "var(--semantic-success)" : "var(--semantic-warning)"
+                }}
+              />
+              <span className="truncate font-mono-num">{envSummaryText}</span>
+              {totalConnected > 0 && (
+                <span
+                  className="shrink-0 rounded-full px-1.5 py-0.5 font-mono-num text-[10px]"
+                  style={{
+                    background: "var(--semantic-success-soft)",
+                    color: "var(--semantic-success)"
+                  }}
+                >
+                  协同 {totalConnected}
+                </span>
+              )}
+              <ChevronDown size={11.5} className="shrink-0 opacity-70" />
             </button>
 
-            {connectMenuOpen && (
+            {openPopover === "env" && (
               <div
-                className="glass-hud absolute right-0 top-[34px] z-40 w-[328px] rounded-2xl p-3.5"
-                style={{ background: "var(--bg-surface)" }}
+                className="glass-popover absolute left-0 top-[38px] z-40 w-[356px] rounded-xl p-3"
+                onClick={(e) => e.stopPropagation()}
               >
+                {/* 浮层内三区分段切换 */}
                 <div
-                  className="flex items-center justify-between border-b pb-2 text-[11.5px] font-semibold"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                >
-                  <span className="flex items-center gap-1.5">
-                    <Smartphone size={13} style={{ color: "var(--accent-primary)" }} />
-                    <span>手机扫码直连 & 插件协同</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConnectMenuOpen(false);
-                      setNav("connect");
-                    }}
-                    style={{ color: "var(--accent-primary)" }}
-                  >
-                    多端协同 ↗
-                  </button>
-                </div>
-
-                {/* 就地液态玻璃二维码（无需切页） */}
-                <div
-                  className="mt-2.5 flex flex-col items-center gap-2 rounded-xl border p-3"
+                  className="grid grid-cols-3 gap-1 rounded-lg border p-0.5"
                   style={{
                     background: "var(--bg-surface-elevated)",
                     borderColor: "var(--border-subtle)"
                   }}
                 >
-                  <div className="flex w-full items-center justify-between text-[11px]">
-                    <span
-                      className="font-mono-num font-semibold"
-                      style={{
-                        color:
-                          (receiverStatus?.onlineClients ?? 0) > 0
-                            ? "var(--semantic-success)"
-                            : "var(--text-secondary)"
-                      }}
-                    >
-                      {(receiverStatus?.onlineClients ?? 0) > 0
-                        ? `● 已连接 ${receiverStatus?.onlineClients} 台手机`
-                        : receiverStatus?.running
-                          ? `● :${receiverStatus.port} 等待扫码`
-                          : "○ 接收服务未启动"}
-                    </span>
-                    <div className="flex items-center gap-1">
+                  {(
+                    [
+                      { key: "models", label: "模型与档位" },
+                      { key: "banks", label: `题库 (${enabledBanksCount}/${banks.length})` },
+                      { key: "connect", label: totalConnected > 0 ? `扫码/插件 · ${totalConnected}` : "扫码/插件" }
+                    ] as const
+                  ).map((t) => {
+                    const active = envTab === t.key;
+                    return (
                       <button
+                        key={t.key}
                         type="button"
-                        onClick={() => setTopbarQrTab("pair")}
-                        className="rounded px-1.5 py-0.5 text-[10.5px] font-medium"
+                        onClick={() => setEnvTab(t.key)}
+                        className="rounded-md py-1 text-[11px] font-medium transition-colors"
                         style={{
-                          background:
-                            topbarQrTab === "pair" ? "var(--accent-soft)" : "transparent",
-                          color:
-                            topbarQrTab === "pair"
-                              ? "var(--accent-primary)"
-                              : "var(--text-muted)"
+                          background: active ? "var(--bg-surface)" : "transparent",
+                          color: active ? "var(--text-primary)" : "var(--text-muted)"
                         }}
                       >
-                        扫码配对
+                        {t.label}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setTopbarQrTab("apk")}
-                        className="rounded px-1.5 py-0.5 text-[10.5px] font-medium"
-                        style={{
-                          background:
-                            topbarQrTab === "apk" ? "var(--accent-soft)" : "transparent",
-                          color:
-                            topbarQrTab === "apk"
-                              ? "var(--accent-primary)"
-                              : "var(--text-muted)"
-                        }}
-                      >
-                        下载 APK
-                      </button>
-                    </div>
-                  </div>
-
-                  <QrCodeSvg
-                    value={
-                      topbarQrTab === "apk"
-                        ? receiverStatus?.apkDownloadUrl || ""
-                        : receiverStatus?.qrContent || ""
-                    }
-                    size={162}
-                  />
-
-                  <div className="flex w-full items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={!receiverStatus?.running}
-                      onClick={() => void ipc.sendReceiverTest()}
-                      className="flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-white disabled:opacity-50"
-                      style={{ background: "var(--accent-primary)" }}
-                    >
-                      <Send size={11} />
-                      <span>测试推送</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setConnectMenuOpen(false);
-                        setAndroidQrModalOpen(true);
-                      }}
-                      className="rounded-lg border px-2 py-1 text-[11px] font-medium"
-                      style={{
-                        background: "var(--bg-surface)",
-                        borderColor: "var(--border-strong)"
-                      }}
-                    >
-                      放大码
-                    </button>
-                  </div>
+                    );
+                  })}
                 </div>
 
-                {/* 插件 18766 摘要行 */}
-                <div
-                  className="mt-2.5 flex items-center justify-between border-t pt-2 text-[11.5px]"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                >
-                  <div>
-                    <div className="font-medium">
-                      浏览器插件：
-                      <span
-                        className="font-mono-num"
-                        style={{
-                          color:
-                            (bridgeStatus?.onlineCount ?? 0) > 0
+                {/* Tab 1: 模型与档位 */}
+                {envTab === "models" && (
+                  <div className="mt-2.5 space-y-2.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span style={{ color: "var(--text-muted)" }}>思考强度与备线容灾</span>
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleQuickToggleBackup()}
+                          className="font-medium"
+                          style={{
+                            color: activeRoute?.backupEnabled
                               ? "var(--semantic-success)"
-                              : "var(--text-muted)"
-                        }}
-                      >
-                        {(bridgeStatus?.onlineCount ?? 0) > 0
-                          ? `在线 ${bridgeStatus?.onlineCount} 个 (v${bridgeStatus?.configVersion ?? 1})`
-                          : "未连接"}
-                      </span>
+                              : "var(--text-secondary)"
+                          }}
+                        >
+                          备线：{activeRoute?.backupEnabled ? "开" : "关"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenPopover(null);
+                            setNav("models");
+                          }}
+                          style={{ color: "var(--accent-primary)" }}
+                        >
+                          模型中心 ↗
+                        </button>
+                      </div>
+                    </div>
+
+                    <div
+                      className="grid grid-cols-7 gap-0.5 rounded-lg border p-0.5"
+                      style={{
+                        background: "var(--bg-surface-elevated)",
+                        borderColor: "var(--border-subtle)"
+                      }}
+                    >
+                      {EFFORT_OPTIONS.map((opt) => {
+                        const active = (activeRoute?.primary.reasoningEffort || "") === opt.value;
+                        return (
+                          <button
+                            key={opt.value || "default"}
+                            type="button"
+                            onClick={() => void handleQuickEffortChange(opt.value)}
+                            className="rounded py-1 text-[10.5px] font-medium"
+                            style={{
+                              background: active ? "var(--bg-surface)" : "transparent",
+                              color: active ? "var(--accent-primary)" : "var(--text-secondary)"
+                            }}
+                          >
+                            {opt.shortLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="max-h-52 space-y-1 overflow-y-auto pr-0.5">
+                      {quickSelectableModels.map((item) => {
+                        const isCurrent =
+                          activeRoute?.primary.providerId === item.providerId &&
+                          activeRoute?.primary.modelId === item.modelId;
+                        return (
+                          <button
+                            key={`${item.providerId}:${item.modelId}`}
+                            type="button"
+                            onClick={() => {
+                              void handleQuickSelectModel(item.providerId, item.modelId);
+                              setOpenPopover(null);
+                            }}
+                            className="flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11.5px] transition-colors"
+                            style={{
+                              background: isCurrent ? "var(--accent-soft)" : "var(--bg-surface-elevated)",
+                              borderColor: isCurrent ? "var(--accent-primary)" : "transparent",
+                              color: isCurrent ? "var(--accent-primary)" : "var(--text-primary)"
+                            }}
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                  style={{
+                                    background: item.hasKey
+                                      ? "var(--semantic-success)"
+                                      : "var(--border-strong)"
+                                  }}
+                                />
+                                <span className="truncate font-mono-num font-medium">{item.modelId}</span>
+                              </div>
+                              <span className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>
+                                {item.providerName}
+                                {!item.hasKey ? " · 未配 Key" : ""}
+                                {isCurrent ? ` · ${effortLabel(activeRoute?.primary.reasoningEffort)}` : ""}
+                              </span>
+                            </div>
+                            {item.latencyMs != null && (
+                              <span className="shrink-0 font-mono-num text-[10.5px]" style={{ color: "var(--text-muted)" }}>
+                                {item.latencyMs}ms
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
-                  {(bridgeStatus?.onlineCount ?? 0) > 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void ipc.syncBridgeNow().then(setBridgeStatus);
-                        setConnectMenuOpen(false);
-                      }}
-                      className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold"
+                )}
+
+                {/* Tab 2: 生效题库快选 */}
+                {envTab === "banks" && (
+                  <div className="mt-2.5 space-y-2">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span style={{ color: "var(--text-muted)" }}>
+                        勾选生效题库（共 {enabledQuestionsCount} 题实时命中）
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenPopover(null);
+                          setNav("banks");
+                        }}
+                        style={{ color: "var(--accent-primary)" }}
+                      >
+                        题库中心 ↗
+                      </button>
+                    </div>
+                    <div className="max-h-56 space-y-1 overflow-y-auto">
+                      {banks.length === 0 ? (
+                        <div className="flex flex-col items-center gap-2 py-5 text-center">
+                          <span className="text-[12px]" style={{ color: "var(--text-muted)" }}>
+                            尚未导入本地题库
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void handleSeedMockBank();
+                                setOpenPopover(null);
+                              }}
+                              className="btn-primary rounded-lg px-3 py-1 text-[11.5px] font-semibold"
+                            >
+                              一键写入 4 题示例库
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenPopover(null);
+                                setNav("banks");
+                              }}
+                              className="btn-secondary rounded-lg px-2.5 py-1 text-[11.5px]"
+                            >
+                              导入文件
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        banks.map((b) => (
+                          <label
+                            key={b.id}
+                            className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[12px]"
+                            style={{ background: "var(--bg-surface-elevated)" }}
+                          >
+                            <div className="flex min-w-0 items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={b.enabled}
+                                onChange={() => void handleQuickToggleBank(b)}
+                              />
+                              <span className="truncate font-medium">{b.name}</span>
+                            </div>
+                            <span className="shrink-0 font-mono-num text-[11px]" style={{ color: "var(--text-muted)" }}>
+                              {b.totalCount}题
+                            </span>
+                          </label>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Tab 3: 手机扫码 & 插件协同 */}
+                {envTab === "connect" && (
+                  <div className="mt-2.5 space-y-2.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="flex items-center gap-1.5 font-medium">
+                        <Smartphone size={12.5} style={{ color: "var(--accent-primary)" }} />
+                        <span>
+                          {(receiverStatus?.onlineClients ?? 0) > 0
+                            ? `已连接 ${receiverStatus?.onlineClients} 台手机`
+                            : receiverStatus?.running
+                              ? `:${receiverStatus.port} 等待手机扫码`
+                              : "手机接收服务未启动"}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenPopover(null);
+                          setNav("connect");
+                        }}
+                        style={{ color: "var(--accent-primary)" }}
+                      >
+                        多端协同 ↗
+                      </button>
+                    </div>
+
+                    <div
+                      className="flex flex-col items-center gap-2 rounded-xl border p-3"
                       style={{
-                        background: "var(--accent-soft)",
-                        color: "var(--accent-primary)"
+                        background: "var(--bg-surface-elevated)",
+                        borderColor: "var(--border-subtle)"
                       }}
                     >
-                      <RefreshCw size={11} />
-                      <span>同步</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setConnectMenuOpen(false);
-                        setNav("connect");
-                        setInstallModalOpen(true);
-                      }}
-                      className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold"
-                      style={{
-                        background: "var(--accent-soft)",
-                        color: "var(--accent-primary)"
-                      }}
+                      <div className="flex w-full items-center justify-between text-[10.5px]">
+                        <span style={{ color: "var(--text-muted)" }}>
+                          {topbarQrTab === "apk" ? "手机扫码下载安装包" : "Android App 扫码直连"}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setTopbarQrTab("pair")}
+                            className="rounded px-1.5 py-0.5 font-medium"
+                            style={{
+                              background: topbarQrTab === "pair" ? "var(--accent-soft)" : "transparent",
+                              color: topbarQrTab === "pair" ? "var(--accent-primary)" : "var(--text-muted)"
+                            }}
+                          >
+                            配对
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTopbarQrTab("apk")}
+                            className="rounded px-1.5 py-0.5 font-medium"
+                            style={{
+                              background: topbarQrTab === "apk" ? "var(--accent-soft)" : "transparent",
+                              color: topbarQrTab === "apk" ? "var(--accent-primary)" : "var(--text-muted)"
+                            }}
+                          >
+                            下 APK
+                          </button>
+                        </div>
+                      </div>
+
+                      <QrCodeSvg
+                        value={
+                          topbarQrTab === "apk"
+                            ? receiverStatus?.apkDownloadUrl || ""
+                            : receiverStatus?.qrContent || ""
+                        }
+                        size={146}
+                      />
+
+                      <div className="flex w-full items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={!receiverStatus?.running}
+                          onClick={() => void ipc.sendReceiverTest()}
+                          title={receiverStatus?.running ? "向已连接手机发送一条测试消息" : "接收服务未启动"}
+                          className="btn-primary flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold disabled:opacity-45"
+                        >
+                          <Send size={11} />
+                          <span>测试推送</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenPopover(null);
+                            setAndroidQrModalOpen(true);
+                          }}
+                          className="btn-secondary rounded-lg px-2.5 py-1 text-[11px] font-medium"
+                        >
+                          放大码
+                        </button>
+                      </div>
+                    </div>
+
+                    <div
+                      className="flex items-center justify-between border-t pt-2 text-[11.5px]"
+                      style={{ borderColor: "var(--border-subtle)" }}
                     >
-                      <ExternalLink size={11} />
-                      <span>装插件</span>
-                    </button>
-                  )}
-                </div>
+                      <span>
+                        浏览器插件：
+                        <span
+                          className="font-mono-num"
+                          style={{
+                            color:
+                              (bridgeStatus?.onlineCount ?? 0) > 0
+                                ? "var(--semantic-success)"
+                                : "var(--text-muted)"
+                          }}
+                        >
+                          {(bridgeStatus?.onlineCount ?? 0) > 0
+                            ? `在线 ${bridgeStatus?.onlineCount} (v${bridgeStatus?.configVersion ?? 1})`
+                            : "未连接"}
+                        </span>
+                      </span>
+                      {(bridgeStatus?.onlineCount ?? 0) > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void ipc
+                              .syncBridgeNow()
+                              .then(setBridgeStatus)
+                              .catch((err) => setDiagError(`同步浏览器插件失败：${String(err)}`));
+                            setOpenPopover(null);
+                          }}
+                          className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium"
+                          style={{ background: "var(--accent-soft)", color: "var(--accent-primary)" }}
+                        >
+                          <RefreshCw size={11} />
+                          <span>立即同步</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenPopover(null);
+                            setNav("connect");
+                            setInstallModalOpen(true);
+                          }}
+                          className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium"
+                          style={{ background: "var(--accent-soft)", color: "var(--accent-primary)" }}
+                        >
+                          <ExternalLink size={11} />
+                          <span>安装插件</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
 
-          {/* 考前一键体检胶囊 */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => {
-                openTopMenu("health");
-                if (!healthReport && !healthBusy) {
-                  void handleRunHealthCheck(false);
-                }
-              }}
-              className="flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-medium transition-colors"
-              style={{
-                background:
-                  healthReport?.overall === "ok"
-                    ? "var(--semantic-success-soft)"
-                    : healthReport?.overall === "warn"
-                      ? "var(--semantic-warning-soft)"
-                      : healthReport?.overall === "error"
-                        ? "var(--semantic-danger-soft)"
-                        : "var(--bg-surface-elevated)",
-                borderColor: "var(--border-subtle)",
-                color:
-                  healthReport?.overall === "ok"
-                    ? "var(--semantic-success)"
-                    : healthReport?.overall === "warn"
-                      ? "var(--semantic-warning)"
-                      : healthReport?.overall === "error"
-                        ? "var(--semantic-danger)"
-                        : "var(--text-secondary)"
-              }}
-              title="考前全链路体检（权限 / 防录屏 / 题库 / 主备识图测速）"
-            >
-              <Stethoscope size={11.5} />
-              <span className="hidden lg:inline">
-                {healthBusy
-                  ? "体检中…"
-                  : healthReport?.overall === "ok"
-                    ? "体检正常"
-                    : healthReport?.overall === "warn"
-                      ? "待优化"
-                      : healthReport?.overall === "error"
-                        ? "告警"
-                        : "体检"}
-              </span>
-            </button>
-
-            {healthMenuOpen && (
-              <div
-                className="glass-hud absolute right-0 top-[34px] z-40 w-[348px] rounded-xl p-3"
-                style={{ background: "var(--bg-surface)" }}
+          {/* 右侧 3 个精简动作：体检 + 浮窗 + 唯一单色主行动胶囊（框选识题 ▾） */}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {/* 单元 2：体检 Ghost 按钮 */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  const nextOpen = openPopover !== "health";
+                  setOpenPopover(nextOpen ? "health" : null);
+                  if (nextOpen && !healthReport && !healthBusy) {
+                    void handleRunHealthCheck(false);
+                  }
+                }}
+                className="btn-ghost flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium"
+                title="考前全链路体检（权限 / 防录屏 / 题库 / 主备模型）"
               >
-                <div
-                  className="flex items-center justify-between border-b pb-2"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                >
-                  <div>
-                    <div className="text-[12.5px] font-semibold">考前一键全链路体检</div>
-                    <div className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>
-                      并发校验权限、防录屏、题库与主/备模型固定 OK 识图延迟
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={healthBusy}
-                    onClick={() => void handleRunHealthCheck(true)}
-                    className="flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-[11.5px] font-medium text-white disabled:opacity-50"
-                    style={{ background: "var(--accent-primary)" }}
-                  >
-                    <RefreshCw size={11.5} className={healthBusy ? "animate-spin" : ""} />
-                    <span>{healthBusy ? "测速中…" : "全链路测速"}</span>
-                  </button>
-                </div>
+                <Stethoscope size={13} />
+                <span>{healthBusy ? "体检中…" : "体检"}</span>
+                {healthDotColor && (
+                  <span className="h-1.5 w-1.5 rounded-full" style={{ background: healthDotColor }} />
+                )}
+              </button>
 
-                <div className="mt-2 space-y-1.5">
-                  {healthReport ? (
-                    healthReport.items.map((item) => {
-                      const color =
-                        item.level === "ok"
-                          ? "var(--semantic-success)"
-                          : item.level === "warn"
-                            ? "var(--semantic-warning)"
-                            : item.level === "error"
-                              ? "var(--semantic-danger)"
-                              : "var(--text-muted)";
-                      return (
-                        <div
-                          key={item.id}
-                          className="rounded-lg border px-2.5 py-2 text-[11.5px]"
-                          style={{
-                            background: "var(--bg-surface-elevated)",
-                            borderColor: "var(--border-subtle)"
-                          }}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="flex items-center gap-1.5 font-medium">
-                              <span className="h-2 w-2 rounded-full" style={{ background: color }} />
-                              <span>{item.label}</span>
-                            </span>
-                            <span className="font-mono-num text-[11px] font-medium" style={{ color }}>
-                              {item.summary}
-                            </span>
-                          </div>
+              {openPopover === "health" && (
+                <div
+                  className="glass-popover absolute right-0 top-[36px] z-40 w-[356px] rounded-xl p-3"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div
+                    className="flex items-center justify-between border-b pb-2"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  >
+                    <div>
+                      <div className="text-[12.5px] font-semibold">考前一键全链路体检</div>
+                      <div className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>
+                        并发校验权限、防录屏、题库与主/备模型识图延迟
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={healthBusy}
+                      onClick={() => void handleRunHealthCheck(true)}
+                      className="btn-primary flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-[11.5px] font-semibold disabled:opacity-45"
+                    >
+                      <RefreshCw size={11.5} className={healthBusy ? "animate-spin" : ""} />
+                      <span>{healthBusy ? "测速中…" : "全链路测速"}</span>
+                    </button>
+                  </div>
+
+                  <div className="mt-2 space-y-1.5">
+                    {healthReport ? (
+                      healthReport.items.map((item) => {
+                        const color =
+                          item.level === "ok"
+                            ? "var(--semantic-success)"
+                            : item.level === "warn"
+                              ? "var(--semantic-warning)"
+                              : item.level === "error"
+                                ? "var(--semantic-danger)"
+                                : "var(--text-muted)";
+                        return (
                           <div
-                            className="mt-1 flex items-center justify-between gap-2 text-[10.5px]"
-                            style={{ color: "var(--text-secondary)" }}
+                            key={item.id}
+                            className="rounded-lg border px-2.5 py-2 text-[11.5px]"
+                            style={{
+                              background: "var(--bg-surface-elevated)",
+                              borderColor: "var(--border-subtle)"
+                            }}
                           >
-                            <span className="leading-snug">{item.detail}</span>
-                            {item.id === "permission" && item.level === "error" && isMac && (
-                              <button
-                                type="button"
-                                onClick={() => void ipc.openScreenCaptureSettings()}
-                                className="shrink-0 font-medium"
-                                style={{ color: "var(--accent-primary)" }}
-                              >
-                                去授权 ↗
-                              </button>
-                            )}
-                            {(item.id === "primary_model" || item.id === "backup_model") &&
-                              item.level !== "ok" && (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="flex items-center gap-1.5 font-medium">
+                                <span className="h-2 w-2 rounded-full" style={{ background: color }} />
+                                <span>{item.label}</span>
+                              </span>
+                              <span className="font-mono-num text-[11px] font-medium" style={{ color }}>
+                                {item.summary}
+                              </span>
+                            </div>
+                            <div
+                              className="mt-1 flex items-center justify-between gap-2 text-[10.5px]"
+                              style={{ color: "var(--text-secondary)" }}
+                            >
+                              <span className="leading-snug">{item.detail}</span>
+                              {item.id === "permission" && item.level === "error" && isMac && (
+                                <button
+                                  type="button"
+                                  onClick={() => void ipc.openScreenCaptureSettings()}
+                                  className="shrink-0 font-medium"
+                                  style={{ color: "var(--accent-primary)" }}
+                                >
+                                  去授权 ↗
+                                </button>
+                              )}
+                              {(item.id === "primary_model" || item.id === "backup_model") &&
+                                item.level !== "ok" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenPopover(null);
+                                      setNav("models");
+                                    }}
+                                    className="shrink-0 font-medium"
+                                    style={{ color: "var(--accent-primary)" }}
+                                  >
+                                    配置 ↗
+                                  </button>
+                                )}
+                              {item.id === "receiver" && item.level !== "ok" && (
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    setHealthMenuOpen(false);
-                                    setNav("models");
+                                    setOpenPopover(null);
+                                    setNav("connect");
                                   }}
                                   className="shrink-0 font-medium"
                                   style={{ color: "var(--accent-primary)" }}
                                 >
-                                  配置 ↗
+                                  多端协同 ↗
                                 </button>
                               )}
-                            {item.id === "receiver" && item.level !== "ok" && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setHealthMenuOpen(false);
-                                  setNav("connect");
-                                }}
-                                className="shrink-0 font-medium"
-                                style={{ color: "var(--accent-primary)" }}
-                              >
-                                多端协同 ↗
-                              </button>
-                            )}
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })
-                  ) : (
-                    <div className="flex items-center justify-center gap-1.5 py-6 text-[12px]" style={{ color: "var(--text-muted)" }}>
-                      <AlertTriangle size={13} />
-                      <span>点击右上角「全链路测速」开始考前体检</span>
-                    </div>
-                  )}
+                        );
+                      })
+                    ) : (
+                      <div
+                        className="flex items-center justify-center gap-1.5 py-6 text-[12px]"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        <AlertTriangle size={13} />
+                        <span>点击右上角「全链路测速」开始体检</span>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
-          </div>
-
-          {/* 全局自动监测开关 */}
-          <button
-            type="button"
-            disabled={!watchState?.hasRegion}
-            onClick={() => void handleToggleWatch()}
-            title={watchState?.hasRegion ? "开关固定监控区自动监测 (⌥⇧5)" : "请先在工作台或按 ⌥⇧R 划定固定监控区"}
-            className="hidden items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-medium transition-colors disabled:opacity-45 xl:flex"
-            style={{
-              background: watchState?.enabled ? "var(--semantic-success-soft)" : "var(--bg-surface-elevated)",
-              borderColor: watchState?.enabled ? "var(--semantic-success)" : "var(--border-subtle)",
-              color: watchState?.enabled ? "var(--semantic-success)" : "var(--text-secondary)"
-            }}
-          >
-            <Radio size={11} className={watchState?.enabled ? "animate-pulse" : ""} />
-            <span>{watchState?.pausedByBoss ? "老板键暂停" : "自动监测"}</span>
-          </button>
-
-          {/* 快捷框选 / 立即识题 */}
-          <button
-            type="button"
-            onClick={() => void handleTriggerCrop("solve", false)}
-            className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11.5px] font-semibold text-white"
-            style={{ background: "var(--accent-primary)" }}
-            title="跨屏框选识题 (⌥⇧2)"
-          >
-            <Crosshair size={12} />
-            <span className="hidden sm:inline">框选</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void handleTriggerQuickSolve(false)}
-            className="hidden items-center gap-1 rounded-lg border px-2 py-1 text-[11.5px] font-medium md:flex"
-            style={{
-              background: "var(--bg-surface)",
-              borderColor: "var(--border-strong)",
-              color: "var(--text-primary)"
-            }}
-            title="立即识题 (⌥⇧1)"
-          >
-            <Zap size={11.5} style={{ color: "var(--accent-primary)" }} />
-            <span>识题</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void handleToggleHud()}
-            className="flex items-center gap-1 rounded-lg border px-2 py-1 text-[11.5px] font-medium transition-all"
-            style={{
-              background: hudVisible ? "var(--accent-soft)" : "var(--bg-surface)",
-              borderColor: hudVisible ? "var(--accent-primary)" : "var(--border-strong)",
-              color: hudVisible ? "var(--accent-primary)" : "var(--text-primary)"
-            }}
-            title="显示/隐藏独立防录屏浮窗 (⌥⇧6)"
-          >
-            {hudVisible ? <Eye size={12.5} /> : <EyeOff size={12.5} />}
-            <span className="hidden xl:inline">浮窗</span>
-          </button>
-
-          {/* 跟随系统 / 浅色 / 深色三态主题切换 */}
-          <div
-            className="flex items-center rounded-lg border p-0.5"
-            style={{ background: "var(--bg-surface-elevated)", borderColor: "var(--border-subtle)" }}
-          >
-            {(
-              [
-                { key: "system", icon: Monitor, title: "跟随系统" },
-                { key: "light", icon: Sun, title: "浅色模式" },
-                { key: "dark", icon: Moon, title: "深色模式" }
-              ] as const
-            ).map(({ key, icon: Icon, title }) => {
-              const active = themeMode === key;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => void handleThemeSwitch(key)}
-                  title={title}
-                  className="flex h-6 w-6 items-center justify-center rounded-md transition-colors"
-                  style={{
-                    background: active ? "var(--bg-surface)" : "transparent",
-                    color: active ? "var(--text-primary)" : "var(--text-muted)",
-                    boxShadow: active ? "0 1px 2px rgba(0,0,0,0.08)" : "none"
-                  }}
-                >
-                  <Icon size={12} />
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </header>
-
-      {/* 主体：左侧液态玻璃导航栏 + 右侧高可读 Codex 工程画布 */}
-      <div className="flex min-h-0 flex-1">
-        <aside
-          className="glass-shell flex shrink-0 flex-col justify-between border-r p-2.5 transition-[width] duration-150"
-          style={{
-            width: sidebarCollapsed ? "64px" : "212px",
-            borderColor: "var(--border-subtle)"
-          }}
-        >
-          <nav className="flex flex-col gap-1">
-            {NAV_ITEMS.map(({ key, label, badge, icon: Icon }) => {
-              const active = nav === key;
-              const totalConnected =
-                (bridgeStatus?.onlineCount ?? 0) + (receiverStatus?.onlineClients ?? 0);
-              const dynBadge =
-                key === "banks"
-                  ? `${banks.length}`
-                  : key === "history"
-                    ? `${totalHistoryCount}`
-                    : key === "connect" && totalConnected > 0
-                      ? `${totalConnected}在线`
-                      : badge;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setNav(key)}
-                  className="flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[13px] font-medium transition-colors"
-                  style={{
-                    background: active ? "var(--accent-soft)" : "transparent",
-                    color: active ? "var(--accent-primary)" : "var(--text-secondary)"
-                  }}
-                >
-                  <Icon size={15} className="shrink-0" />
-                  {!sidebarCollapsed && (
-                    <>
-                      <span className="truncate">{label}</span>
-                      {dynBadge && (
-                        <span
-                          className="ml-auto rounded px-1.5 py-0.5 font-mono-num text-[10px]"
-                          style={{
-                            background: active ? "var(--bg-surface)" : "var(--bg-surface-elevated)",
-                            color: "var(--text-muted)"
-                          }}
-                        >
-                          {dynBadge}
-                        </span>
-                      )}
-                    </>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-
-          {!sidebarCollapsed && (
-            <div
-              className="rounded-xl border p-2.5 text-[11.5px]"
-              style={{
-                background: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)"
-              }}
-            >
-              <div className="flex items-center justify-between font-medium">
-                <span className="flex items-center gap-1">
-                  {hudProtected ? (
-                    <Shield size={11.5} style={{ color: "var(--semantic-success)" }} />
-                  ) : (
-                    <ShieldAlert size={11.5} style={{ color: "var(--semantic-warning)" }} />
-                  )}
-                  <span>防录屏保护</span>
-                </span>
-                <span
-                  className="font-mono-num"
-                  style={{
-                    color: hudProtected ? "var(--semantic-success)" : "var(--semantic-warning)"
-                  }}
-                >
-                  {hudProtected ? "已开启" : "已关闭"}
-                </span>
-              </div>
-              <p className="mt-1 line-clamp-2 text-[10.5px]" style={{ color: "var(--text-muted)" }}>
-                {diag?.hud.registeredShortcuts.length
-                  ? diag.hud.registeredShortcuts.slice(0, 4).join(" · ")
-                  : "全局快捷键就绪"}
-              </p>
+              )}
             </div>
-          )}
-        </aside>
 
-        {/* 主内容区（Codex 高信噪比实底画布） */}
-        <main
-          className="min-w-0 flex-1 overflow-y-auto p-6"
-          style={{ background: "var(--bg-canvas)" }}
-        >
+            {/* 单元 3：浮窗开关 Ghost 按钮 */}
+            <button
+              type="button"
+              onClick={() => void handleToggleHud()}
+              className="flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition-colors"
+              style={{
+                background: hudVisible ? "var(--bg-hover)" : "transparent",
+                borderColor: hudVisible ? "var(--border-strong)" : "transparent",
+                color: hudVisible ? "var(--text-primary)" : "var(--text-secondary)"
+              }}
+              title="显示/隐藏独立防录屏浮窗 (⌥⇧6)"
+            >
+              {hudVisible ? <Eye size={13} /> : <EyeOff size={13} />}
+              <span>浮窗</span>
+            </button>
+
+            {/* 单元 4：唯一单色高对比主行动胶囊（框选识题 + 下拉拓展菜单） */}
+            <div className="relative flex items-center">
+              <button
+                type="button"
+                onClick={() => void handleTriggerCrop("solve", false)}
+                className="btn-primary flex h-7 items-center gap-1.5 rounded-l-lg px-3 text-[12px] font-semibold"
+                title={`跨屏框选识题 (${isMac ? "⌥⇧2" : "Alt+Shift+2"})`}
+              >
+                <Crosshair size={12.5} />
+                <span>框选识题</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOpenPopover((v) => (v === "solve" ? null : "solve"))}
+                className="btn-primary flex h-7 items-center justify-center rounded-r-lg border-l px-1.5"
+                style={{ borderColor: "rgba(128,128,128,0.28)" }}
+                title="更多识题与演练方式"
+              >
+                <ChevronDown size={12} />
+              </button>
+
+              {openPopover === "solve" && (
+                <div
+                  className="glass-popover absolute right-0 top-[36px] z-40 w-[248px] rounded-xl p-1.5 text-[12px]"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    onClick={() => void handleTriggerQuickSolve(false)}
+                    className="btn-ghost flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left"
+                  >
+                    <span className="flex items-center gap-2 font-medium" style={{ color: "var(--text-primary)" }}>
+                      <Zap size={13} style={{ color: "var(--accent-primary)" }} />
+                      <span>{watchState?.hasRegion ? "识别固定监控区" : "全屏立即识题"}</span>
+                    </span>
+                    <span className="font-mono-num text-[10.5px]" style={{ color: "var(--text-muted)" }}>
+                      {isMac ? "⌥⇧1" : "Alt+⇧1"}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleTriggerCrop("solve", true)}
+                    className="btn-ghost flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left"
+                  >
+                    <span className="flex items-center gap-2" style={{ color: "var(--text-primary)" }}>
+                      <Sparkles size={13} style={{ color: "var(--semantic-cache)" }} />
+                      <span>强制模型框选（跳过题库）</span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleTriggerCrop("watch_region", false)}
+                    className="btn-ghost flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left"
+                  >
+                    <span className="flex items-center gap-2" style={{ color: "var(--text-primary)" }}>
+                      <Pin size={13} style={{ color: "var(--text-secondary)" }} />
+                      <span>{watchState?.hasRegion ? "重新划定监控区" : "划定固定监控区"}</span>
+                    </span>
+                    <span className="font-mono-num text-[10.5px]" style={{ color: "var(--text-muted)" }}>
+                      {isMac ? "⌥⇧R" : "Alt+⇧R"}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleToggleWatch();
+                      setOpenPopover(null);
+                    }}
+                    className="btn-ghost flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left"
+                  >
+                    <span className="flex items-center gap-2" style={{ color: "var(--text-primary)" }}>
+                      <Radio
+                        size={13}
+                        className={watchState?.enabled ? "animate-pulse" : ""}
+                        style={{
+                          color: watchState?.enabled ? "var(--semantic-success)" : "var(--text-secondary)"
+                        }}
+                      />
+                      <span>
+                        {watchState?.enabled
+                          ? "关闭自动监测"
+                          : watchState?.hasRegion
+                            ? "开启自动监测"
+                            : "自动监测（先划定区域）"}
+                      </span>
+                    </span>
+                    <span className="font-mono-num text-[10.5px]" style={{ color: "var(--text-muted)" }}>
+                      {isMac ? "⌥⇧5" : "Alt+⇧5"}
+                    </span>
+                  </button>
+
+                  <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
+
+                  <button
+                    type="button"
+                    onClick={() => void handleTriggerSampleSolve(false)}
+                    className="btn-ghost flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left"
+                  >
+                    <span className="flex items-center gap-2" style={{ color: "var(--text-primary)" }}>
+                      <Play size={12.5} style={{ color: "var(--semantic-success)" }} />
+                      <span>演示题图演练（免权限）</span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenMockExam()}
+                    className="btn-ghost flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left"
+                  >
+                    <span className="flex items-center gap-2" style={{ color: "var(--text-primary)" }}>
+                      <FlaskConical size={12.5} style={{ color: "var(--text-secondary)" }} />
+                      <span>打开模拟考场演练窗 ↗</span>
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* 主内容区（沉静高可读画布） */}
+        <main className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
           {diagError && (
             <div
-              className="mx-auto mb-4 flex max-w-[1160px] items-center justify-between rounded-xl border px-3.5 py-2 text-[12px]"
+              className="mx-auto mb-4 flex max-w-[1120px] items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-[12px]"
               style={{
                 background: "var(--semantic-danger-soft)",
-                borderColor: "var(--semantic-danger)",
+                borderColor: "rgba(255, 123, 123, 0.32)",
                 color: "var(--semantic-danger)"
               }}
             >
               <span>{diagError}</span>
-              <button type="button" onClick={() => setDiagError("")}>
+              <button
+                type="button"
+                onClick={() => setDiagError("")}
+                className="shrink-0 rounded px-2 py-0.5 text-[11px] hover:opacity-80"
+              >
                 关闭
               </button>
             </div>
@@ -1352,16 +1660,21 @@ export default function App() {
             <WorkspacePage
               diag={diag}
               banks={banks}
+              providers={providers}
+              activeRoute={activeRoute}
               watchState={watchState}
               recentRecords={recentRecords}
               totalHistoryCount={totalHistoryCount}
               liveSolve={liveSolve}
               onTriggerCrop={handleTriggerCrop}
               onTriggerQuickSolve={handleTriggerQuickSolve}
+              onTriggerSampleSolve={handleTriggerSampleSolve}
+              onOpenMockExam={handleOpenMockExam}
+              onSeedMockBank={handleSeedMockBank}
               onCancelSolve={handleCancelSolve}
               onToggleWatch={handleToggleWatch}
               onClearWatchRegion={handleClearWatchRegion}
-              onGoHistory={() => setNav("history")}
+              onNavigate={(target) => setNav(target)}
               onRecordsChanged={refreshDiagnostics}
             />
           )}
@@ -1372,6 +1685,10 @@ export default function App() {
               providers={providers}
               refreshSignal={historyRefreshSignal}
               initialRecordId={focusedHistoryId}
+              onNavigate={(target) => setNav(target)}
+              onSeedMockBank={handleSeedMockBank}
+              onTriggerCrop={() => void handleTriggerCrop("solve", false)}
+              onTriggerSampleSolve={() => void handleTriggerSampleSolve(false)}
               onRecordsChanged={refreshDiagnostics}
             />
           )}
@@ -1396,6 +1713,7 @@ export default function App() {
                 setNav("history");
               }}
               onNavigateModels={() => setNav("models")}
+              onNavigateWorkspace={() => setNav("workspace")}
             />
           )}
 

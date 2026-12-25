@@ -99,7 +99,7 @@ pub fn window_set_theme(
         "dark" => "dark",
         _ => "system",
     };
-    db.set_setting("theme_mode", &serde_json::to_string(normalized).unwrap_or_else(|_| "\"system\"".into()))?;
+    db.set_setting("theme_mode", &serde_json::to_string(normalized).unwrap_or_else(|_| "\"dark\"".into()))?;
     Ok(set_theme_mode(&app, &win_ctrl, normalized))
 }
 

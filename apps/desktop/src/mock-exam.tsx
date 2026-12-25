@@ -141,7 +141,7 @@ function MockExamApp() {
 
   return (
     <div
-      className="flex min-h-screen flex-col"
+      className="flex h-full flex-col overflow-y-auto"
       style={{ background: "#F8FAFC", color: "#0F172A" }}
     >
       {/* 顶栏：演练状态与窗口失焦监测（实测防录屏浮窗 0 失焦红线） */}

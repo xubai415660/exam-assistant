@@ -203,8 +203,7 @@ export function ImportPreviewModal({
               type="button"
               disabled={committing || !name.trim()}
               onClick={() => onConfirm(name.trim(), description.trim())}
-              className="rounded-lg px-4 py-1.5 text-[12.5px] font-medium text-white disabled:opacity-50"
-              style={{ background: "var(--accent-primary)" }}
+              className="btn-primary rounded-lg px-4 py-1.5 text-[12.5px] font-medium disabled:opacity-50"
             >
               {committing
                 ? "正在写入 SQLite…"

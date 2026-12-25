@@ -27,12 +27,12 @@ export function CacheCompositionBar({ overview }: { overview: UsageOverview }) {
       <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <MetricInline
-            dot="var(--accent-primary)"
+            dot="var(--chart-bar-primary)"
             label="新输入未缓存"
             value={formatCompactTokens(overview.uncachedInputTokens)}
           />
           <MetricInline
-            dot="var(--semantic-cache)"
+            dot="var(--chart-bar-cache)"
             label="缓存读取"
             value={formatCompactTokens(overview.cacheReadTokens)}
           />
@@ -49,7 +49,7 @@ export function CacheCompositionBar({ overview }: { overview: UsageOverview }) {
             value={formatCompactTokens(overview.totalInputTokens)}
           />
           <MetricInline
-            dot="var(--semantic-success)"
+            dot="var(--chart-bar-output)"
             label="输出"
             value={formatCompactTokens(overview.outputTokens)}
           />
@@ -78,11 +78,11 @@ export function CacheCompositionBar({ overview }: { overview: UsageOverview }) {
         {overview.totalTokens > 0 && (
           <>
             <div
-              style={{ width: `${cacheReadPct}%`, background: "var(--semantic-cache)" }}
+              style={{ width: `${cacheReadPct}%`, background: "var(--chart-bar-cache)" }}
               title={`缓存读取 ${formatExactInt(overview.cacheReadTokens)}`}
             />
             <div
-              style={{ width: `${uncachedPct}%`, background: "var(--accent-primary)" }}
+              style={{ width: `${uncachedPct}%`, background: "var(--chart-bar-primary)" }}
               title={`新增输入未缓存 ${formatExactInt(overview.uncachedInputTokens)}`}
             />
             <div
@@ -90,7 +90,7 @@ export function CacheCompositionBar({ overview }: { overview: UsageOverview }) {
               title={`缓存写入 ${formatExactInt(overview.cacheWriteTokens)}`}
             />
             <div
-              style={{ width: `${outputPct}%`, background: "var(--semantic-success)" }}
+              style={{ width: `${outputPct}%`, background: "var(--chart-bar-output)" }}
               title={`输出 ${formatExactInt(overview.outputTokens)}`}
             />
           </>
@@ -348,6 +348,7 @@ export function UsageVisualPanel({
               const totTok = Math.max(1, b.totalTokens);
               const crPct = (b.cacheReadTokens / totTok) * 100;
               const inPct = (b.uncachedInputTokens / totTok) * 100;
+              const cwPct = (b.cacheWriteTokens / totTok) * 100;
               const outPct = (b.outputTokens / totTok) * 100;
 
               return (
@@ -374,9 +375,12 @@ export function UsageVisualPanel({
                   >
                     {barMetric === "tokens" && stacked ? (
                       <>
-                        <div style={{ height: `${crPct}%`, background: "var(--semantic-cache)" }} />
-                        <div style={{ height: `${inPct}%`, background: "var(--accent-primary)" }} />
-                        <div style={{ height: `${outPct}%`, background: "var(--semantic-success)" }} />
+                        <div style={{ height: `${crPct}%`, background: "var(--chart-bar-cache)" }} />
+                        <div style={{ height: `${inPct}%`, background: "var(--chart-bar-primary)" }} />
+                        {cwPct > 0 && (
+                          <div style={{ height: `${cwPct}%`, background: "var(--semantic-warning)" }} />
+                        )}
+                        <div style={{ height: `${outPct}%`, background: "var(--chart-bar-output)" }} />
                       </>
                     ) : (
                       <div
@@ -464,10 +468,25 @@ export function UsageVisualPanel({
                           ? paletteColor(palette, 4, dark)
                           : "var(--bg-surface)",
                       borderColor: paletteColor(palette, 3, dark),
-                      color: selectedDate === pk.date ? "#ffffff" : "var(--text-primary)"
+                      color:
+                        selectedDate === pk.date
+                          ? dark
+                            ? "#101216"
+                            : "#ffffff"
+                          : "var(--text-primary)"
                     }}
                   >
-                    <Flame size={10.5} style={{ color: selectedDate === pk.date ? "#fff" : paletteColor(palette, 3, dark) }} />
+                    <Flame
+                      size={10.5}
+                      style={{
+                        color:
+                          selectedDate === pk.date
+                            ? dark
+                              ? "#101216"
+                              : "#ffffff"
+                            : paletteColor(palette, 3, dark)
+                      }}
+                    />
                     <span>
                       高峰 #{i + 1} {shortMonthDay(pk.date)} 占 {pk.sharePct.toFixed(1)}%
                     </span>
@@ -513,9 +532,15 @@ export function UsageVisualPanel({
                     background: isZero ? "var(--bg-surface)" : paletteColor(palette, d.level, dark),
                     color: isZero
                       ? "var(--text-muted)"
-                      : d.level >= 3
-                        ? "#ffffff"
-                        : "var(--text-primary)",
+                      : d.level >= 4
+                        ? dark
+                          ? "#101216"
+                          : "#ffffff"
+                        : d.level === 3
+                          ? dark || palette === "amethyst"
+                            ? "#ffffff"
+                            : "#111318"
+                          : "var(--text-primary)",
                     outline: isSel ? "2px solid var(--accent-primary)" : "1px solid var(--border-subtle)"
                   }}
                 >
@@ -731,8 +756,7 @@ export function CostBudgetView({
               const n = Number(budgetInput.trim());
               void onSaveBudget(budgetInput.trim() && Number.isFinite(n) && n > 0 ? n : null);
             }}
-            className="rounded-lg px-3 py-1 text-[12px] font-medium text-white"
-            style={{ background: "var(--accent-primary)" }}
+            className="btn-primary rounded-lg px-3 py-1 text-[12px] font-medium"
           >
             保存预算
           </button>

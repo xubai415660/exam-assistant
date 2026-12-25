@@ -509,7 +509,14 @@ function mapJudgeAnswerToPage(entry: IndexedBankEntry, pageOptions: PageOption[]
       multiToken: `${chosen.letter}${shortTf}`,
       singleAnswerOnly: `${chosen.letter} ${displayWord}（判断）`,
       qaAnswer: `${chosen.letter}（${displayWord}）`,
-      reordered: false
+      reordered: false,
+      mappedOptions: [
+        {
+          pageLetter: chosen.letter,
+          bankLetter: "",
+          text: cleanWord || displayWord
+        }
+      ]
     };
   }
 
@@ -520,7 +527,14 @@ function mapJudgeAnswerToPage(entry: IndexedBankEntry, pageOptions: PageOption[]
     multiToken: displayWord,
     singleAnswerOnly: `${displayWord}（判断）`,
     qaAnswer: displayWord,
-    reordered: false
+    reordered: false,
+    mappedOptions: [
+      {
+        pageLetter: "",
+        bankLetter: "",
+        text: displayWord
+      }
+    ]
   };
 }
 

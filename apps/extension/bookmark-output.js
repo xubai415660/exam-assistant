@@ -54,8 +54,8 @@ function normalizeBaseTitle(title, fallback = DEFAULT_BOOKMARK_TITLE) {
 function normalizeAnswerSuffix(rawAnswer) {
   const clean = typeof rawAnswer === "string" ? rawAnswer.trim().replace(/\s+/g, " ") : "";
   if (!clean) return "";
-  // 去掉多题答案中题号与答案之间的冒号（如 "1:A 2:BC" -> "1A 2BC"），保留原名称符号及多题间空格。
-  const formatted = clean.replace(/(^|\s)(\d{1,3})\s*[:：]\s*(?=[A-Da-d正确错误对错滚屏])/g, "$1$2");
+  // 去掉多题答案中题号与答案之间的冒号（如 "1:A 2:EF" -> "1A 2EF"），保留原名称符号及多题间空格。
+  const formatted = clean.replace(/(^|\s)(\d{1,3})\s*[:：]\s*(?=[A-Fa-f正确错误对错滚屏])/g, "$1$2");
   const chars = Array.from(formatted);
   return chars.length > 48 ? `${chars.slice(0, 47).join("")}…` : formatted;
 }

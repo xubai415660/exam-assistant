@@ -361,7 +361,7 @@ impl Database {
         }
 
         conn.execute(
-            "INSERT OR IGNORE INTO app_settings (key, value_json, updated_at) VALUES ('theme_mode', '\"system\"', ?1)",
+            "INSERT OR IGNORE INTO app_settings (key, value_json, updated_at) VALUES ('theme_mode', '\"dark\"', ?1)",
             params![now],
         )
         .map_err(|e| format!("初始化主题配置失败: {e}"))?;

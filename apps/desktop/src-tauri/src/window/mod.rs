@@ -24,6 +24,7 @@ pub struct HudStateSnapshot {
 pub struct WindowRuntimeState {
     pub hud_visible: bool,
     pub hud_protected: bool,
+    pub actual_sharing_type: i32,
     pub hud_alpha: f64,
     pub boss_hidden: bool,
     pub pre_boss_main_visible: bool,
@@ -37,11 +38,12 @@ impl Default for WindowRuntimeState {
         Self {
             hud_visible: false,
             hud_protected: true,
+            actual_sharing_type: 0,
             hud_alpha: 0.96,
             boss_hidden: false,
             pre_boss_main_visible: true,
             pre_boss_hud_visible: false,
-            theme_mode: "system".to_string(),
+            theme_mode: "dark".to_string(),
             registered_shortcuts: vec![],
         }
     }
@@ -200,10 +202,12 @@ pub fn init_windows(app: &AppHandle, ctrl: &WindowController) {
         {
             macos_win::configure_hud(&hud_win, protected, appearance);
             macos_win::set_alpha(&hud_win, alpha);
+            ctrl.state.lock().unwrap().actual_sharing_type = macos_win::get_sharing(&hud_win);
         }
         #[cfg(target_os = "windows")]
         {
-            let _ = windows_win::configure_hud(&hud_win, protected);
+            let actual = windows_win::configure_hud(&hud_win, protected);
+            ctrl.state.lock().unwrap().actual_sharing_type = actual;
             let _ = alpha;
         }
     }
@@ -221,10 +225,10 @@ pub fn snapshot_state(app: &AppHandle, ctrl: &WindowController) -> HudStateSnaps
             #[cfg(not(target_os = "macos"))]
             {
                 let _ = w;
-                if s.hud_protected { 0 } else { 1 }
+                s.actual_sharing_type
             }
         })
-        .unwrap_or(-1);
+        .unwrap_or(s.actual_sharing_type);
 
     HudStateSnapshot {
         visible: s.hud_visible,
@@ -280,19 +284,23 @@ pub fn toggle_hud(app: &AppHandle, ctrl: &WindowController) -> HudStateSnapshot 
 }
 
 pub fn set_hud_protection(app: &AppHandle, ctrl: &WindowController, protected: bool) -> HudStateSnapshot {
+    let mut updated_sharing: Option<i32> = None;
     if let Some(hud) = app.get_webview_window("hud") {
         #[cfg(target_os = "macos")]
         {
-            let _ = macos_win::set_sharing(&hud, protected);
+            updated_sharing = Some(macos_win::set_sharing(&hud, protected));
         }
         #[cfg(target_os = "windows")]
         {
-            let _ = windows_win::set_sharing(&hud, protected);
+            updated_sharing = Some(windows_win::set_sharing(&hud, protected));
         }
     }
     {
         let mut s = ctrl.state.lock().unwrap();
         s.hud_protected = protected;
+        if let Some(code) = updated_sharing {
+            s.actual_sharing_type = code;
+        }
     }
     let snap = snapshot_state(app, ctrl);
     let _ = app.emit("lucid:hud-state", &snap);

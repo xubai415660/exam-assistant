@@ -60,7 +60,7 @@ pub fn run() {
                 .ok()
                 .flatten()
                 .and_then(|raw| serde_json::from_str::<String>(&raw).ok())
-                .unwrap_or_else(|| "system".to_string());
+                .unwrap_or_else(|| "dark".to_string());
 
             let win_ctrl = WindowController::new(initial_theme);
             init_windows(app.handle(), &win_ctrl);

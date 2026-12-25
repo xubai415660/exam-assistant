@@ -7,7 +7,7 @@ import {
   RefreshCw,
   X
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ipc,
   isTauriRuntime,
@@ -42,11 +42,13 @@ type MainViewTab = "overview" | "breakdown" | "cost" | "logs";
 export function UsagePage({
   providers,
   onOpenSolveRecord,
-  onNavigateModels
+  onNavigateModels,
+  onNavigateWorkspace
 }: {
   providers: ProviderItem[];
   onOpenSolveRecord: (recordId: string) => void;
   onNavigateModels: () => void;
+  onNavigateWorkspace?: () => void;
 }) {
   const [range, setRange] = useState<UsageRangePreset>("30d");
   const [customStart, setCustomStart] = useState("");
@@ -73,8 +75,17 @@ export function UsagePage({
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [fxInput, setFxInput] = useState("7.2");
   const [banner, setBanner] = useState<{ tone: "ok" | "err" | "info"; text: string } | null>(null);
+  const [dark, setDark] = useState<boolean>(() => isDarkDocument());
+  const loadSeqRef = useRef<number>(0);
 
-  const dark = isDarkDocument();
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const sync = () => setDark(isDarkDocument());
+    sync();
+    const obs = new MutationObserver(sync);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => obs.disconnect();
+  }, []);
 
   const baseQuery = useMemo<UsageQuery>(
     () => ({
@@ -99,6 +110,7 @@ export function UsagePage({
 
   const loadAll = useCallback(async () => {
     if (!isTauriRuntime()) return;
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     try {
       const [ov, pb, mb, lp] = await Promise.all([
@@ -107,6 +119,7 @@ export function UsagePage({
         ipc.getUsageBreakdown(baseQuery, "model"),
         ipc.listUsageLogs(logQuery, null, 120)
       ]);
+      if (seq !== loadSeqRef.current) return;
       setOverview(ov);
       setFxInput(String(ov.preferences.fxRateUsdCny));
       setProviderBreakdown(pb);
@@ -116,9 +129,12 @@ export function UsagePage({
       setNextCursor(lp.nextCursor);
       setHasMore(lp.hasMore);
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       setBanner({ tone: "err", text: `加载用量统计失败：${String(err)}` });
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [baseQuery, logQuery]);
 
@@ -328,8 +344,7 @@ export function UsagePage({
                         setFxOpen(false);
                       }
                     }}
-                    className="shrink-0 rounded-lg px-2.5 py-1 text-[11.5px] font-semibold text-white"
-                    style={{ background: "var(--accent-primary)" }}
+                    className="btn-primary shrink-0 rounded-lg px-2.5 py-1 text-[11.5px] font-semibold"
                   >
                     应用
                   </button>
@@ -586,6 +601,42 @@ export function UsagePage({
 
       {overview && (
         <>
+          {overview.totalRequests === 0 && (
+            <div
+              className="codex-card flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-[12px]"
+              style={{ background: "var(--bg-surface)" }}
+            >
+              <div className="min-w-0">
+                <div className="font-semibold" style={{ color: "var(--text-primary)" }}>
+                  当前周期尚无外部模型 API 调用记录
+                </div>
+                <p className="mt-0.5 text-[11.5px]" style={{ color: "var(--text-secondary)" }}>
+                  命中本地题库始终为 0 Token 免费响应，不会产生模型账单
+                  {overview.bankSavedCount > 0 ? `（当前已通过题库省流 ${overview.bankSavedCount} 次）` : ""}
+                  ；使用视觉模型识题或测速后，这里将自动统计真实 Token、缓存命中率与参考成本。
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onNavigateModels}
+                  className="btn-primary rounded-lg px-3 py-1.5 text-[11.5px] font-semibold"
+                >
+                  配置视觉模型
+                </button>
+                {onNavigateWorkspace && (
+                  <button
+                    type="button"
+                    onClick={onNavigateWorkspace}
+                    className="btn-secondary rounded-lg px-3 py-1.5 text-[11.5px] font-medium"
+                  >
+                    前往工作台
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* 4 联核心 KPI 卡（全等宽 tabular-nums + 悬停 ? 公式浮层） */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <KpiCard

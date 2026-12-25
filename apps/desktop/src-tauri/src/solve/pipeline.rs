@@ -380,6 +380,11 @@ impl SolveService {
                         continue;
                     };
 
+                    // 截屏耗时期间若已关闭自动监测或触发老板键隐身，必须立即终止，严禁重新弹出浮窗
+                    if !solve_svc.watch_enabled.load(Ordering::SeqCst) || *stop_rx.borrow() {
+                        break;
+                    }
+
                     let now_ms = started_at.elapsed().as_millis() as i64;
                     if tracker.observe(&dhash, now_ms) {
                         let _ = trigger_solve_with_bytes(
@@ -1289,6 +1294,12 @@ pub fn trigger_solve_async(
                 return;
             }
         };
+
+        // 截屏完成后再次确认在途任务未被取消，避免取消后仍弹出缓存结果
+        if *cancel_rx.borrow() {
+            solve_svc.clear_task_if_matches(request_id);
+            return;
+        }
 
         // 命中会话缓存（同一画面且配置与题库未变化，非强制模型）
         let cfg_ver = get_config_version(&db);
