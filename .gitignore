@@ -15,3 +15,11 @@ __pycache__/
 .DS_Store
 *.log
 *.lucidbackup
+# 本地打包归口至 releases/ 的大体积产物（供本地使用或上传 GitHub Releases，禁止提交膨胀 Git 历史）
+releases/*.dmg
+releases/*.exe
+releases/*.msi
+releases/*.idsig
+releases/Lucid-*.apk
+releases/Lucid-*.zip
+releases/chrome-extension-v*.zip
