@@ -4,7 +4,7 @@
 
 ## 当前交付形态
 
-- 现阶段直接使用仓库根目录发布包：[`../../releases/exam-assistant-v2.5-android-debug.apk`](../../releases/exam-assistant-v2.5-android-debug.apk)。
+- 现阶段直接使用安卓基座包：[`base/exam-assistant-v2.5-android-debug.apk`](base/exam-assistant-v2.5-android-debug.apk)（新版预览 APK 由 `scripts/repack-android-apk.mjs` 基于此基座与 `web/` 重打包生成）。
 - 桌面端内置的 `18765` HTTP/SSE 接收服务将通过 [`../../packages/protocol/`](../../packages/protocol/) 定义的契约，100% 兼容该 v2.5 APK 直接扫码配对（免装 Python、免开终端）。
 
 ## 配对协议速查

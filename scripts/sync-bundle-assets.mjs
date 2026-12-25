@@ -116,29 +116,37 @@ if (fs.existsSync(androidWebSrcDir)) {
 }
 
 let apkCopied = false;
+const baseApkPath = path.join(repoRoot, "apps", "android", "base", "exam-assistant-v2.5-android-debug.apk");
+const candidateApks = [];
 if (fs.existsSync(releasesDir)) {
-  const apks = fs
-    .readdirSync(releasesDir)
-    .filter((name) => name.toLowerCase().endsWith(".apk"))
-    .map((name) => {
-      const fullPath = path.join(releasesDir, name);
-      return { name, fullPath, mtimeMs: fs.statSync(fullPath).mtimeMs, size: fs.statSync(fullPath).size };
-    })
-    .sort((a, b) => b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name));
-
-  if (apks.length > 0) {
-    const latest = apks[0];
-    fs.rmSync(androidDstDir, { recursive: true, force: true });
-    fs.mkdirSync(androidDstDir, { recursive: true });
-    const dstApk = path.join(androidDstDir, "lucid-receiver.apk");
-    fs.copyFileSync(latest.fullPath, dstApk);
-    console.log(
-      `[sync:assets] 已同步 Android APK: ${latest.name} (${formatSize(latest.size)}) -> ${path.relative(repoRoot, dstApk)}`
-    );
-    apkCopied = true;
+  for (const name of fs.readdirSync(releasesDir)) {
+    if (!name.toLowerCase().endsWith(".apk")) continue;
+    const fullPath = path.join(releasesDir, name);
+    candidateApks.push({ name, fullPath, mtimeMs: fs.statSync(fullPath).mtimeMs, size: fs.statSync(fullPath).size });
   }
+}
+candidateApks.sort((a, b) => b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name));
+if (candidateApks.length === 0 && fs.existsSync(baseApkPath)) {
+  candidateApks.push({
+    name: path.basename(baseApkPath),
+    fullPath: baseApkPath,
+    mtimeMs: fs.statSync(baseApkPath).mtimeMs,
+    size: fs.statSync(baseApkPath).size
+  });
+}
+
+if (candidateApks.length > 0) {
+  const latest = candidateApks[0];
+  fs.rmSync(androidDstDir, { recursive: true, force: true });
+  fs.mkdirSync(androidDstDir, { recursive: true });
+  const dstApk = path.join(androidDstDir, "lucid-receiver.apk");
+  fs.copyFileSync(latest.fullPath, dstApk);
+  console.log(
+    `[sync:assets] 已同步 Android APK: ${latest.name} (${formatSize(latest.size)}) -> ${path.relative(repoRoot, dstApk)}`
+  );
+  apkCopied = true;
 }
 
 if (!apkCopied) {
-  console.warn("[sync:assets] releases/ 下未找到 .apk 文件，已跳过 APK 同步。");
+  console.warn("[sync:assets] 未在 releases/ 或 apps/android/base/ 找到 .apk 文件，已跳过 APK 同步。");
 }

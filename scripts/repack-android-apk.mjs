@@ -14,7 +14,11 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
-const baseApkPath = path.join(repoRoot, "releases", "exam-assistant-v2.5-android-debug.apk");
+const baseApkPath = fs.existsSync(
+  path.join(repoRoot, "apps", "android", "base", "exam-assistant-v2.5-android-debug.apk")
+)
+  ? path.join(repoRoot, "apps", "android", "base", "exam-assistant-v2.5-android-debug.apk")
+  : path.join(repoRoot, "releases", "exam-assistant-v2.5-android-debug.apk");
 const webSrcDir = path.join(repoRoot, "apps", "android", "web");
 const args = process.argv.slice(2);
 const checkOnly = args.includes("--check-only");
@@ -182,7 +186,7 @@ try {
   if (signRes.status !== 0) throw new Error("apksigner 签名失败");
 
   console.log(`\n[repack-apk] 成功生成新版 APK：${path.relative(repoRoot, outputApkPath)}`);
-  console.log("[repack-apk] 保留了原始备份包：releases/exam-assistant-v2.5-android-debug.apk");
+  console.log(`[repack-apk] 保留了原始基座包：${path.relative(repoRoot, baseApkPath)}`);
   console.log("[repack-apk] 注意：由于使用了新签名证书，首次安装新版 APK 前须先在手机卸载旧版 v2.5。");
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
