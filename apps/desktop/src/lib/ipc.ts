@@ -750,6 +750,36 @@ export interface InstallLaunchResult {
   note: string;
 }
 
+export interface ExportExtensionResult {
+  ok: boolean;
+  format: "crx" | "zip" | string;
+  outputPath: string;
+  bytes: number;
+  revealed: boolean;
+  note: string;
+}
+
+export interface PrepareExtensionResult {
+  ready: boolean;
+  installDir: string;
+  displayPath: string;
+  fileCount: number;
+  pairNonce: string;
+  nativeDragSupported: boolean;
+  legacyCleaned: boolean;
+}
+
+export interface OpenExtensionsPageResult {
+  ok: boolean;
+  openedDirectly: boolean;
+  fallbackUsed: boolean;
+  clipboardCopied: boolean;
+  browserId: string;
+  browserName: string;
+  extensionsUrl: string;
+  note: string;
+}
+
 export interface PairedClientItem {
   id: string;
   clientType: string;
@@ -1086,7 +1116,19 @@ export const ipc = {
     invoke<BridgeStatusSnapshot>("extension_revoke_client", { id }),
   issueBridgePairNonce: (copyToClipboard = false) =>
     invoke<string>("extension_issue_pair_nonce", { copyToClipboard }),
+  prepareExtensionInstall: () =>
+    invoke<PrepareExtensionResult>("extension_prepare_install"),
+  openExtensionsPage: (browserId?: string | null) =>
+    invoke<OpenExtensionsPageResult>("extension_open_extensions_page", {
+      browserId: browserId ?? null
+    }),
+  startExtensionDrag: () => invoke<boolean>("extension_start_drag"),
   openExtensionInstallDir: () => invoke<string>("extension_open_install_dir"),
+  exportExtensionPackage: (format: "crx" | "zip", outputPath: string) =>
+    invoke<ExportExtensionResult>("extension_export_package", {
+      format,
+      outputPath
+    }),
   restartBridge: () => invoke<BridgeStatusSnapshot>("extension_restart_bridge"),
   launchExtensionInstall: (browserId?: string | null) =>
     invoke<InstallLaunchResult>("extension_install_launch", {

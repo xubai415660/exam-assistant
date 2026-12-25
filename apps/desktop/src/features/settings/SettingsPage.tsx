@@ -291,7 +291,7 @@ export function SettingsPage({
             color: "var(--text-secondary)"
           }}
         >
-          v{diag?.appVersion || "3.1.0"} · {diag?.os || "desktop"}/{diag?.arch || "arch"}
+          v{diag?.appVersion || "3.1.1"} · {diag?.os || "desktop"}/{diag?.arch || "arch"}
         </span>
       </div>
 

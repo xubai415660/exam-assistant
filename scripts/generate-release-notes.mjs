@@ -56,6 +56,13 @@ rows.push(`| \`SHA256SUMS.txt\` | ${sumsSize} | 全平台校验和清单（执�
 const hasMacX64 = sumsLines.some((l) => l.includes(`Lucid-${ver}-macos-x64.dmg`));
 const hasWinExe = sumsLines.some((l) => l.includes(`Lucid-${ver}-windows-x64-setup.exe`));
 const hasPreviewApk = sumsLines.some((l) => l.includes(`Lucid-${ver}-android-preview-debug.apk`));
+const hasCrx = sumsLines.some((l) => l.includes(`Lucid-${ver}-chrome-extension.crx`));
+const extAssetCell = hasCrx
+  ? `\`Lucid-${ver}-chrome-extension.crx\`（可拖入）<br/>\`Lucid-${ver}-chrome-extension.zip\`（解压加载）`
+  : `\`Lucid-${ver}-chrome-extension.zip\``;
+const extNoteCell = hasCrx
+  ? "在 `chrome://extensions` 开启「开发者模式」后直接拖入 `.crx` 或解压后的目录，也可点「加载未打包的扩展程序」（Edge 为「加载解压缩的扩展」）；或在桌面端「多端协同」一键安装"
+  : "解压后在 `chrome://extensions` 开启「开发者模式」点「加载未打包的扩展程序」（Edge 为「加载解压缩的扩展」），或在桌面端「多端协同」一键安装";
 
 const macX64AssetCell = hasMacX64
   ? `\`Lucid-${ver}-macos-x64.dmg\``
@@ -86,11 +93,10 @@ ${badgeNote}
 
 ## 核心更新（${tag}）
 
-- **Midnight Craft 暗夜优先界面重塑与全站引导升级**：全新低眩光暗夜默认主题（完整保留深色 / 浅色 / 跟随系统三态切换）、侧栏一体化极简壳层与 48px 语境顶栏、工作台居中就绪引导 Hero + 2×2 启动卡、结构化失败诊断修复卡与快捷键速查弹窗；底层系统探针迁至「系统设置 → 高级诊断」，全站 7 页与防录屏浮窗视觉与按钮对比度全面拉齐。
-- **全仓安全与数据防泄漏加固**：\`.lucidbackup\` 导出启用 SQLite 安全擦除（\`PRAGMA secure_delete = ON\` + \`VACUUM\`）杜绝空闲页口令残留，恢复流程加入跨平台 Zip Slip 与单文件体积上限防护，API 请求失败日志入库前自动脱敏。
-- **稳定性、流式与并发竞态清零**：修复 SSE 多字节 UTF-8 中文跨分片损坏、自动监测与老板键竞争重弹浮窗、\`18765\` 接收服务换端口重启竞态、React 严格模式监听重复注册及列表筛选异步覆盖问题。
-- **浏览器扩展 \`v${ver}\` 六选项与仅题库闭环**：全链路补齐 \`A–F\` 六选项解析与换序核对、修复 \`仅题库\` 单题未命中页内浮窗诊断与角标状态展示、修复弹窗手风琴裁切，并支持 \`127.0.0.1:18766\` 一键全量同步。
-- **中文开源主页与真实脱敏截图升级**：新增 5 张覆盖桌面端、题库中心、Token 热力图、浏览器扩展与移动端的真实脱敏高清截图，并重写根目录 \`README.md\`。
+- **彻底根治打包版扩展缺图标报错（\`BUG-012\`）**：将内置扩展改为单一 \`chrome-extension.zip\` 打包内嵌（纯 Node.js POSIX \`/\` 路径生成，macOS/Windows/Linux 全平台一致），杜绝 Tauri v2 子目录扁平化导致 \`icons/icon16.png\` 与 \`question-bank/\` 丢失；解压前自动清理旧扁平脏文件，解压后动态解析 \`manifest.json\` 执行全量文件完整性自检与 Zip Slip 安全防护。
+- **浏览器插件 2 步傻瓜式「一拖即装」（\`BUG-013\`）**：默认扩展目录迁至用户可见的 \`文稿 / Lucid-Extension\`（macOS TCC 拒绝文稿权限时自动无缝兜底至 \`~/Lucid-Extension\`），文件管理器外层高亮选中文件夹本体；新增一键直开 \`chrome://extensions\`（Edge 为 \`edge://extensions\`）与跨平台原生拖出卡片（按住弹窗「知微插件」卡片直接拖进浏览器扩展页空白处松手即装）。
+- **新增标准 CRX3 (\`.crx\`) + \`.zip\` 双格式导出与文案统一（\`BUG-014\`）**：支持发布页下载与客户端内一键导出标准 CRX3 \`.crx\`（可拖入开发者模式扩展页）及 \`.zip\` 压缩包；全仓按钮文案统一对齐 Chrome 真实按钮「加载未打包的扩展程序」（Edge 为「加载解压缩的扩展」）。
+- **主线程非阻塞与安全加固**：扩展解压、导出、AppleScript 唤起全部异步化（不卡主线程），AppleScript 强制协议白名单与 6 秒超时强杀回收，并发解压进程级加锁防竞态。
 
 ## 平台安装说明
 
@@ -99,7 +105,7 @@ ${badgeNote}
 | **macOS (Apple Silicon M1–M4)** | \`Lucid-${ver}-macos-arm64.dmg\` | 拖入「应用程序」；因暂未做 Apple 公证，首次拦截时在「隐私与安全性」点「仍要打开」或执行 \`xattr -cr "/Applications/知微 · Lucid.app"\` |
 | **macOS (Intel)** | ${macX64AssetCell} | 同上，适用于 Intel 芯片 Mac（macOS 12+） |
 | **Windows 10 (2004+) / 11 (x64)** | ${winAssetCell} | ${winNoteCell} |
-| **Chrome / Edge / Brave 扩展** | \`Lucid-${ver}-chrome-extension.zip\` | 解压后在 \`chrome://extensions\` 开启开发者模式加载，或在桌面端「多端协同」一键拉起安装 |
+| **Chrome / Edge / Brave 扩展** | ${extAssetCell} | ${extNoteCell} |
 | **Android 手机接收端** | ${androidAssetCell} | ${androidNoteCell} |
 
 ## 附件清单与 SHA256 校验

@@ -145,21 +145,26 @@ flowchart TB
 
 ### 3.5 多端协同引擎：浏览器插件桥接、一键安装与免终端安卓接收服务
 
-#### 3.5.1 一键安装插件：资源内嵌、浏览器探测与双轨唤起
-1. **构建资源内嵌与同步**：
-   - 统一由根目录 `scripts/sync-bundle-assets.mjs` 在桌面端打包前，将 `apps/extension/` 构建产物及可选 `releases/exam-assistant-v2.5-android-debug.apk` 同步至 `apps/desktop/src-tauri/resources/`；
-   - Tauri `tauri.conf.json` 通过 `bundle.resources` 将上述资产打入安装包，用户无需另行下载压缩包。
-2. **稳定解压目录（防插件 ID 与题库丢失）**：
-   - 点击安装时幂等解压至固定非 TCC 受限目录：
-     - macOS：`~/Library/Application Support/com.lucid.desktop/chrome-extension/`
-     - Windows：`%LOCALAPPDATA%\com.lucid.desktop\chrome-extension\`
-   - 版本更新时原地覆盖文件并提示用户点一次「重新加载」，扩展 ID 与本地存储保持不变。
-3. **跨平台浏览器探测与拉起**：
-   - **macOS**：通过 CoreServices `LSCopyDefaultHandlerForURLScheme("https")` 获取系统默认浏览器 Bundle ID，并扫描 `/Applications` 及 `~/Applications` 下 Chromium 浏览器（Chrome / Edge / Brave / Arc / Vivaldi）；优先选默认浏览器（若为 Chromium），否则回退列表首选并向前端标记 `defaultIsChromium: false`。通过 `open -a "<AppPath>" --args "<url>"`（或直调可执行文件）拉起。
-   - **Windows**：读取注册表 `HKCU\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice\ProgId` 判定默认浏览器，并枚举 `App Paths`（`chrome.exe` / `msedge.exe` / `brave.exe`）定位路径，通过 `Command::new(exe).arg(url)` 启动。
-4. **双轨安装策略**：
-   - **商店正式轨**：当配置了 `CHROME_WEBSTORE_URL` / `EDGE_ADDONS_URL` 时，直接拉起目标浏览器打开对应商店详情页一键安装。
-   - **本地离线轨**：静默解压 → 自动将稳定目录路径写入系统剪贴板 → 尝试拉起目标浏览器打开 `chrome://extensions`（Edge 为 `edge://extensions`）；若浏览器或系统策略阻止外部传入 `chrome://` 协议，立即降级打开本地引导页 `http://127.0.0.1:18766/install-guide?nonce=<nonce>` 并调用 Finder（`open -R`）/ Explorer（`/select,`）高亮定位插件目录。安装后扩展自动连接 `18766` 报到完成握手。
+#### 3.5.1 一键安装插件：完整压缩包内嵌、非隐藏目录、原生拖出即装与扩展页直达（M10 根治升级）
+1. **构建资源内嵌与防扁平化根治（修复 `BUG-012`）**：
+   - **历史根因**：Tauri v2 `tauri.conf.json` 中 `bundle.resources` 使用 Map 通配符语法 `"resources/chrome-extension/**/*": "resources/chrome-extension/"` 时，会将所有嵌套子目录（`icons/*`、`question-bank/*`、`question-bank/vendor/*`）扁平化拍平到目标根目录，导致打包版扩展加载必报 `Could not load icon 'icons/icon16.png'`。
+   - **根治方案**：
+     - `scripts/sync-bundle-assets.mjs` 将 `apps/extension/` 打为保留完整相对目录结构的单一压缩包 `apps/desktop/src-tauri/resources/chrome-extension.zip`（同时保留开发态直读 `apps/extension/` 能力，并对 `android-web` 一并检查防扁平化）；
+     - `tauri.conf.json` 的 `bundle.resources` 仅映射单文件或使用保留目录树的数组语法，彻底杜绝子目录拍平；
+     - Rust 解压端（`bridge/browsers.rs`）优先使用 `zip` crate 解压 `chrome-extension.zip`（开发态回退递归目录复制），**解压前清理目标目录内的陈旧扁平垃圾文件**，解压后强制执行**清单完整性自检**（解析 `manifest.json` 校验 `icons/*`、`action.default_icon/*`、`background.service_worker`、`content_scripts[*].js` 与 `question-bank/index.html` 100% 存在），缺一即拦截并报错。
+2. **用户可见非隐藏稳定目录（修复 `BUG-013`）**：
+   - 放弃 macOS 默认隐藏的 `~/Library/Application Support/` 与 Windows 隐藏的 `%LOCALAPPDATA%`，改为用户打开文件框第一眼就能看到的非隐藏纯 ASCII 稳定目录：
+     - macOS：`~/Documents/Lucid-Extension`
+     - Windows：`%USERPROFILE%\Documents\Lucid-Extension`
+   - 若旧版已解压在 `app_data_dir/chrome-extension`，升级时保留只读提示并清理旧扁平损坏目录；`reveal_directory` 强制使用 **`open -R <dir>`**（macOS）与 **`explorer /select,<dir>`**（Windows）直接高亮选中 `Lucid-Extension` 文件夹本体，严禁打开文件夹内部散文件。
+3. **跨平台浏览器探测与扩展页直达**：
+   - **macOS**：CoreServices `LSCopyDefaultHandlerForURLScheme("https")` 识别默认浏览器并扫描 `/Applications` 及 `~/Applications` 下 Chromium 浏览器（Chrome / Edge / Brave / Arc / Vivaldi）；唤起扩展管理页时，优先通过 AppleScript 向目标浏览器激活/新建 `chrome://extensions`（Edge 为 `edge://extensions`）标签页（解决 `open -a` 忽略内部协议问题），若用户未授自动化权限则平滑回退本地引导页 `http://127.0.0.1:18766/install-guide` 并自动复制扩展页地址。
+   - **Windows**：读取注册表 `UserChoice\ProgId` 与 `App Paths` 定位可执行文件，通过 `Command::new(exe).arg(extensions_url)` 直接新开扩展管理标签页（失败时降级本地引导页）。
+4. **三轨安装策略与合规边界**：
+   - **轨道 A（商店正式轨）**：配置 `CHROME_WEBSTORE_URL` / `EDGE_ADDONS_URL` 时，直开商店页 1 键添加（无需开发者模式）。
+   - **轨道 B（本地离线主推 · 原生文件拖出「一拖即装」）**：利用 Chrome / Edge 开启开发者模式后原生支持「拖拽文件夹到 `chrome://extensions` 空白处松手即装」机制，桌面端引入原生拖拽能力（如 `tauri-plugin-drag` 或 macOS `NSDraggingSession` / Windows `DoDragDrop`），允许用户直接从安装弹窗把 `Documents/Lucid-Extension` 文件夹卡片拖入浏览器空白处 0.5 秒完成安装，并自动读取 `.lucid-pair.json` 握手同步。
+   - **轨道 C（非隐藏目录兜底）**：点击「定位文件夹」高亮 `Documents/Lucid-Extension` 拖拽，或通过「加载未打包的扩展程序」（Edge 为「加载解压缩的扩展」）在「文稿」中一步选中；同时支持客户端一键导出标准 CRX3 `.crx` 或 `.zip`。
+   - **明确排除的不合规/不稳定方案**：① 严禁直接修改浏览器 `Preferences`/`Secure Preferences`（违反浏览器安全校验且触发损坏告警）；② 不以 `--load-extension` 作为主路径（Chrome 137+ 稳定版已逐步移除该开关且易受现有浏览器单实例吞参影响）。
 
 #### 3.5.2 插件配置同步与安全桥接协议（`http://127.0.0.1:18766`）
 - **四重防跨站安全模型**：
@@ -581,7 +586,7 @@ exam-assistant/
 | 现状路径 | 目标路径 | 备注 |
 | :--- | :--- | :--- |
 | `desktop/` | `apps/desktop/` | 同步更新 `.gitignore`、`pnpm-workspace.yaml` 与根 `package.json` 脚本 |
-| `chrome-extension/` | `apps/extension/` | 迁完需在已安装 Chrome 的扩展页重新「加载已解压的扩展程序」指向新路径 |
+| `chrome-extension/` | `apps/extension/` | 迁完需在已安装 Chrome 的扩展页重新「加载未打包的扩展程序」（Edge 为「加载解压缩的扩展」）指向新路径 |
 | `anti-record-receiver/` | *(已收编移除)* | 能力已全部由 `apps/desktop/src-tauri/` 原生替代，历史归档存于 Git 记录 |
 | `研发类劳务人员入场安全考试题库 - 附答案.xlsx` | `fixtures/question-banks/` | 与源码根解耦 |
 | *(新建)* | `apps/android/` · `packages/protocol/` · `scripts/` | 补齐预留位、跨端协议契约与资源同步脚本 |

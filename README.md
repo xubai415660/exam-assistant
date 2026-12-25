@@ -109,10 +109,10 @@
 
 | 平台 / 端 | 当前版本 | 系统 / 环境要求 | 获取方式 | 交付与验收状态 |
 | :--- | :---: | :--- | :--- | :--- |
-| **macOS 桌面端** | `3.1.0` | macOS 12+（需授予屏幕录制与辅助功能权限） | Apple Silicon：[Lucid-3.1.0-macos-arm64.dmg](https://github.com/xubai415660/exam-assistant/releases/download/v3.1.0/Lucid-3.1.0-macos-arm64.dmg)<br />Intel：[Lucid-3.1.0-macos-x64.dmg](https://github.com/xubai415660/exam-assistant/releases/download/v3.1.0/Lucid-3.1.0-macos-x64.dmg)（[v3.1.0 Release](https://github.com/xubai415660/exam-assistant/releases/tag/v3.1.0)） | **`v3.1.0` 双架构安装包已发布**（含暗夜优先新界面与深浅双主题，未公证首开需放行）；自动化门禁全绿，macOS 新界面实机复验进行中 |
-| **Windows 桌面端** | `3.1.0` | Windows 10 (2004+) / 11（需 WebView2） | x64 安装包：[Lucid-3.1.0-windows-x64-setup.exe](https://github.com/xubai415660/exam-assistant/releases/download/v3.1.0/Lucid-3.1.0-windows-x64-setup.exe)<br />或本机源码：`pnpm build:desktop` | **`v3.1.0` NSIS 安装包已发布**（CI 全量编译与单测通过，未做 EV 签名）；**Windows 原生离线 OCR 待补齐（当前截屏识题自动走视觉大模型）**，原生防录屏与安装包**待 Windows 真机实测** |
-| **浏览器扩展** | `3.1.0` | Chrome / Edge / Brave / Opera / Vivaldi | [Lucid-3.1.0-chrome-extension.zip](https://github.com/xubai415660/exam-assistant/releases/download/v3.1.0/Lucid-3.1.0-chrome-extension.zip) 或直接加载 [`apps/extension/`](apps/extension/) | **`v3.1.0` 已打包发布**（三模式、`A–F` 六选项换序核对、仅题库未命中清晰诊断与一键全量同步，零多余权限）；单测全绿，待浏览器真机复验 |
-| **Android / 网页端** | APK `v2.5` + `3.1.0` 预览<br />Web `3.1.0` | Android 手机或任意手机浏览器 | 稳定 APK：[exam-assistant-v2.5-android-debug.apk](releases/exam-assistant-v2.5-android-debug.apk)<br />新版预览：[Lucid-3.1.0-android-preview-debug.apk](https://github.com/xubai415660/exam-assistant/releases/download/v3.1.0/Lucid-3.1.0-android-preview-debug.apk)<br />网页端：手机浏览器直访桌面扫码地址 | **`v2.5` APK 稳定兼容桌面内置接收服务**；`3.1.0` 预览 APK 已发布（新签名，安装前需先卸旧版）；手机浏览器免装即用最新界面 |
+| **macOS 桌面端** | `3.1.1` | macOS 12+（需授予屏幕录制与辅助功能权限） | Apple Silicon：[Lucid-3.1.1-macos-arm64.dmg](https://github.com/xubai415660/exam-assistant/releases/download/v3.1.1/Lucid-3.1.1-macos-arm64.dmg)（[v3.1.1 Release](https://github.com/xubai415660/exam-assistant/releases/tag/v3.1.1)）<br />Intel：随云端构建自动补齐至同页（或源码 `pnpm dev:desktop`） | **`v3.1.1` 安装包已发布**（含 2 步插件「一拖即装」与扩展完整性根治，未公证首开需放行）；`.app` 内部目录树与全量门禁全绿 |
+| **Windows 桌面端** | `3.1.1` | Windows 10 (2004+) / 11（需 WebView2） | [v3.1.1 Release](https://github.com/xubai415660/exam-assistant/releases/tag/v3.1.1) 随云端构建自动补齐 NSIS 安装包<br />或本机源码：`pnpm build:desktop` | **源码已实现**（核心跨端单测与 POSIX ZIP 校验全绿）；**Windows 原生离线 OCR 待补齐（当前截屏识题自动走视觉大模型）**，原生防录屏与安装包**待 Windows 真机实测** |
+| **浏览器扩展** | `3.1.1` | Chrome / Edge / Brave / Opera / Vivaldi | CRX3 拖拽版：[Lucid-3.1.1-chrome-extension.crx](https://github.com/xubai415660/exam-assistant/releases/download/v3.1.1/Lucid-3.1.1-chrome-extension.crx)<br />ZIP 压缩包：[Lucid-3.1.1-chrome-extension.zip](https://github.com/xubai415660/exam-assistant/releases/download/v3.1.1/Lucid-3.1.1-chrome-extension.zip) 或加载 [`apps/extension/`](apps/extension/) | **`v3.1.1` 双格式已发布**（支持 `.crx` / `.zip` 导出、三模式、`A–F` 选项换序核对与一键全量同步，零多余权限）；CRX3 验签与单测全绿 |
+| **Android / 网页端** | APK `v2.5`<br />Web `3.1.1` | Android 手机或任意手机浏览器 | 稳定 APK：[exam-assistant-v2.5-android-debug.apk](releases/exam-assistant-v2.5-android-debug.apk)<br />新版预览：随云端构建自动补齐至 [v3.1.1 Release](https://github.com/xubai415660/exam-assistant/releases/tag/v3.1.1)<br />网页端：手机浏览器直访桌面扫码地址 | **`v2.5` APK 稳定兼容桌面内置接收服务**；`3.1.1` 预览 APK 为新签名（安装前需先卸旧版）；手机浏览器免装即用最新界面 |
 
 <sub>macOS 未公证放行命令：<code>xattr -cr "/Applications/知微 · Lucid.app"</code>；下载校验命令：<code>shasum -a 256 -c SHA256SUMS.txt</code>。</sub>
 
@@ -124,7 +124,7 @@
 
 ### 1. 启动桌面端
 
-macOS（Apple Silicon / Intel）与 Windows x64 用户可直接下载上方 `v3.1.0` 安装包运行；如需源码调试，请运行以下命令启动（需 Node.js 20+、`pnpm` 与 Rust）：
+macOS 与 Windows 用户可直接下载上方 `v3.1.1` 安装包运行；如需源码调试，请运行以下命令启动（需 Node.js 20+、`pnpm` 与 Rust）：
 
 ```bash
 git clone https://github.com/xubai415660/exam-assistant.git
@@ -146,7 +146,7 @@ pnpm dev:desktop
 <details>
 <summary><strong>按需启用：加载浏览器插件并一键全量同步（Chrome / Edge / Brave）</strong></summary>
 
-1. 保持桌面端运行，在侧栏「**多端协同**」点击 **「一键安装插件」** 按向导完成加载；或手动解压 `Lucid-3.1.0-chrome-extension.zip`（源码可直接选 [`apps/extension/`](apps/extension/)），在 `chrome://extensions` 开启开发者模式后选择「加载已解压的扩展程序」。
+1. 保持桌面端运行，在侧栏「**多端协同**」点击 **「一键安装插件」**（打开弹层即自动校验并释放到可见目录 `文稿 / Lucid-Extension`）：① 点 **「一键打开 Chrome 扩展页」** 并拨开右上角「开发者模式」；② 按住弹层中的 **「知微插件」卡片直接拖进浏览器扩展页松手**即可 0.5 秒完成安装并自动握手同步（也可在折叠兜底区选中文件夹、导出 `.crx`/`.zip` 或点 Chrome「加载未打包的扩展程序」/ Edge「加载解压缩的扩展」手动导入，源码开发可直接加载 [`apps/extension/`](apps/extension/)）。
 2. 点击工具栏「知微 · Lucid」图标，顶部绿点亮起 **「已连桌面」** 后点击 **「↻ 全量同步」**，即可一键拉齐主备模型、题库、手机推送状态与最近解析。
 3. 首屏可按场景切换 **`仅题库`**、**`混合·题库优先`** 或 **`纯大模型`**；如需关闭桌面端独立运行，请在桌面端「多端协同」二次确认切换至离线模式。
 
