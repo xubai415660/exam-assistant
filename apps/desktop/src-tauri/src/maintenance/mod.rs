@@ -995,7 +995,7 @@ mod tests {
         std::fs::write(&cap_file, b"FAKE_JPEG_DATA").unwrap();
 
         let backup_file = dir.join("export.lucidbackup");
-        let exp = export_lucid_backup(&db, &dir, "3.0.3", &backup_file, true).unwrap();
+        let exp = export_lucid_backup(&db, &dir, "3.1.0", &backup_file, true).unwrap();
         assert!(!exp.manifest.includes_secrets);
         assert_eq!(exp.manifest.capture_files, 1);
 
@@ -1055,7 +1055,7 @@ mod tests {
     fn backup_restore_rejects_zip_slip_and_windows_drive_prefix() {
         let (db, bank_svc, dir) = temp_workspace();
         let backup_file = dir.join("base.lucidbackup");
-        export_lucid_backup(&db, &dir, "3.0.3", &backup_file, false).unwrap();
+        export_lucid_backup(&db, &dir, "3.1.0", &backup_file, false).unwrap();
 
         // 复制基础备份并注入恶意路径条目（../ 穿越、Windows 盘符前缀 C:/ 与反斜杠）
         let evil_zip_path = dir.join("evil.lucidbackup");

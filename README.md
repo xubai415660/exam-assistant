@@ -109,10 +109,10 @@
 
 | 平台 / 端 | 当前版本 | 系统 / 环境要求 | 获取方式 | 交付与验收状态 |
 | :--- | :---: | :--- | :--- | :--- |
-| **macOS 桌面端** | `3.0.3` | macOS 12+（需授予屏幕录制与辅助功能权限） | Apple Silicon：[Lucid-3.0.3-macos-arm64.dmg](https://github.com/xubai415660/exam-assistant/releases/download/v3.0.3/Lucid-3.0.3-macos-arm64.dmg)（[Release](https://github.com/xubai415660/exam-assistant/releases/tag/v3.0.3)）<br />Intel / 体验最新暗夜界面：源码 `pnpm dev:desktop` | **`v3.0.3` 安装包已发布**（macOS 15 实机已验证启动与浮窗显隐，未公证首开需放行）；上方暗夜新界面与深浅双主题升级源码已就绪，待复验后发新版包 |
-| **Windows 桌面端** | `3.0.3` | Windows 10 (2004+) / 11（需 WebView2） | 暂未发预编译包；请在 Windows 本机运行 `pnpm dev:desktop` 或 `pnpm build:desktop` | **源码已实现**（核心跨端单测通过）；**Windows 原生离线 OCR 待补齐（当前截屏识题自动走视觉大模型）**，原生防录屏与安装包**待 Windows 真机实测** |
-| **浏览器扩展** | `3.0.3` | Chrome / Edge / Brave / Opera / Vivaldi | [Lucid-3.0.3-chrome-extension.zip](https://github.com/xubai415660/exam-assistant/releases/download/v3.0.3/Lucid-3.0.3-chrome-extension.zip) 或直接加载 [`apps/extension/`](apps/extension/)<br />旧版归档：[chrome-extension-v2.5.zip](releases/chrome-extension-v2.5.zip) | **已打包发布**（三模式、`A–F` 选项换序核对、一键全量同步，零多余权限）；最新 6 选项与仅题库提示修复已在 `apps/extension/` 就绪，单测全绿待浏览器真机复验 |
-| **Android / 网页端** | APK `v2.5` + `3.0.3` 预览<br />Web `3.0.3` | Android 手机或任意手机浏览器 | 稳定 APK：[exam-assistant-v2.5-android-debug.apk](releases/exam-assistant-v2.5-android-debug.apk)<br />新版预览：[Lucid-3.0.3-android-preview-debug.apk](https://github.com/xubai415660/exam-assistant/releases/download/v3.0.3/Lucid-3.0.3-android-preview-debug.apk)<br />网页端：手机浏览器直访桌面扫码地址 | **`v2.5` APK 稳定兼容桌面内置接收服务**；`3.0.3` 预览 APK 含新版视觉（新签名，安装前需先卸旧版）；手机浏览器免装即用最新界面 |
+| **macOS 桌面端** | `3.1.0` | macOS 12+（需授予屏幕录制与辅助功能权限） | Apple Silicon：[Lucid-3.1.0-macos-arm64.dmg](https://github.com/xubai415660/exam-assistant/releases/download/v3.1.0/Lucid-3.1.0-macos-arm64.dmg)（[v3.1.0 Release](https://github.com/xubai415660/exam-assistant/releases/tag/v3.1.0)）<br />Intel：随云端构建补齐至同页，或源码 `pnpm dev:desktop` | **`v3.1.0` 安装包已发布**（含暗夜优先新界面与深浅双主题，未公证首开需放行）；自动化门禁全绿，macOS 新界面实机复验进行中 |
+| **Windows 桌面端** | `3.1.0` | Windows 10 (2004+) / 11（需 WebView2） | [v3.1.0 Release](https://github.com/xubai415660/exam-assistant/releases/tag/v3.1.0) 由云端构建自动补齐 NSIS 安装包；或 Windows 本机源码 `pnpm build:desktop` | **源码已实现**（核心跨端单测通过）；**Windows 原生离线 OCR 待补齐（当前截屏识题自动走视觉大模型）**，原生防录屏与安装包**待 Windows 真机实测** |
+| **浏览器扩展** | `3.1.0` | Chrome / Edge / Brave / Opera / Vivaldi | [Lucid-3.1.0-chrome-extension.zip](https://github.com/xubai415660/exam-assistant/releases/download/v3.1.0/Lucid-3.1.0-chrome-extension.zip) 或直接加载 [`apps/extension/`](apps/extension/)<br />旧版归档：[chrome-extension-v2.5.zip](releases/chrome-extension-v2.5.zip) | **`v3.1.0` 已打包发布**（三模式、`A–F` 六选项换序核对、仅题库未命中清晰诊断与一键全量同步，零多余权限）；单测全绿，待浏览器真机复验 |
+| **Android / 网页端** | APK `v2.5`<br />Web `3.1.0` | Android 手机或任意手机浏览器 | 稳定 APK：[exam-assistant-v2.5-android-debug.apk](releases/exam-assistant-v2.5-android-debug.apk)<br />新版预览：随云端构建补齐至 [v3.1.0 Release](https://github.com/xubai415660/exam-assistant/releases/tag/v3.1.0)<br />网页端：手机浏览器直访桌面扫码地址 | **`v2.5` APK 稳定兼容桌面内置接收服务**；`3.1.0` 预览 APK 为新签名（安装前需先卸旧版）；手机浏览器免装即用最新界面 |
 
 <sub>macOS 未公证放行命令：<code>xattr -cr "/Applications/知微 · Lucid.app"</code>；下载校验命令：<code>shasum -a 256 -c SHA256SUMS.txt</code>。</sub>
 
@@ -124,7 +124,7 @@
 
 ### 1. 启动桌面端
 
-macOS Apple Silicon 用户可直接下载上方 `.dmg` 拖入「应用程序」运行；其他平台或希望体验最新暗夜工作台，请源码启动（需 Node.js 20+、`pnpm` 与 Rust）：
+macOS Apple Silicon 用户可直接下载上方 `v3.1.0` `.dmg` 拖入「应用程序」运行；其他平台或希望源码调试，请运行以下命令启动（需 Node.js 20+、`pnpm` 与 Rust）：
 
 ```bash
 git clone https://github.com/xubai415660/exam-assistant.git
@@ -146,7 +146,7 @@ pnpm dev:desktop
 <details>
 <summary><strong>按需启用：加载浏览器插件并一键全量同步（Chrome / Edge / Brave）</strong></summary>
 
-1. 保持桌面端运行，在侧栏「**多端协同**」点击 **「一键安装插件」** 按向导完成加载；或手动解压 `Lucid-3.0.3-chrome-extension.zip`（源码可直接选 [`apps/extension/`](apps/extension/)），在 `chrome://extensions` 开启开发者模式后选择「加载已解压的扩展程序」。
+1. 保持桌面端运行，在侧栏「**多端协同**」点击 **「一键安装插件」** 按向导完成加载；或手动解压 `Lucid-3.1.0-chrome-extension.zip`（源码可直接选 [`apps/extension/`](apps/extension/)），在 `chrome://extensions` 开启开发者模式后选择「加载已解压的扩展程序」。
 2. 点击工具栏「知微 · Lucid」图标，顶部绿点亮起 **「已连桌面」** 后点击 **「↻ 全量同步」**，即可一键拉齐主备模型、题库、手机推送状态与最近解析。
 3. 首屏可按场景切换 **`仅题库`**、**`混合·题库优先`** 或 **`纯大模型`**；如需关闭桌面端独立运行，请在桌面端「多端协同」二次确认切换至离线模式。
 
