@@ -112,7 +112,7 @@
 | **macOS 桌面端** | `3.1.1` | macOS 12+（需授予屏幕录制与辅助功能权限） | Apple Silicon：[Lucid-3.1.1-macos-arm64.dmg](https://github.com/xubai415660/exam-assistant/releases/download/v3.1.1/Lucid-3.1.1-macos-arm64.dmg)（[v3.1.1 Release](https://github.com/xubai415660/exam-assistant/releases/tag/v3.1.1)）<br />Intel：随云端构建自动补齐至同页（或源码 `pnpm dev:desktop`） | **`v3.1.1` 安装包已发布**（含 2 步插件「一拖即装」与扩展完整性根治，未公证首开需放行）；`.app` 内部目录树与全量门禁全绿 |
 | **Windows 桌面端** | `3.1.1` | Windows 10 (2004+) / 11（需 WebView2） | [v3.1.1 Release](https://github.com/xubai415660/exam-assistant/releases/tag/v3.1.1) 随云端构建自动补齐 NSIS 安装包<br />或本机源码：`pnpm build:desktop` | **源码已实现**（核心跨端单测与 POSIX ZIP 校验全绿）；**Windows 原生离线 OCR 待补齐（当前截屏识题自动走视觉大模型）**，原生防录屏与安装包**待 Windows 真机实测** |
 | **浏览器扩展** | `3.1.1` | Chrome / Edge / Brave / Opera / Vivaldi | CRX3 拖拽版：[Lucid-3.1.1-chrome-extension.crx](https://github.com/xubai415660/exam-assistant/releases/download/v3.1.1/Lucid-3.1.1-chrome-extension.crx)<br />ZIP 压缩包：[Lucid-3.1.1-chrome-extension.zip](https://github.com/xubai415660/exam-assistant/releases/download/v3.1.1/Lucid-3.1.1-chrome-extension.zip) 或加载 [`apps/extension/`](apps/extension/) | **`v3.1.1` 双格式已发布**（支持 `.crx` / `.zip` 导出、三模式、`A–F` 选项换序核对与一键全量同步，零多余权限）；CRX3 验签与单测全绿 |
-| **Android / 网页端** | APK `v2.5`<br />Web `3.1.1` | Android 手机或任意手机浏览器 | 稳定 APK：[exam-assistant-v2.5-android-debug.apk](releases/exam-assistant-v2.5-android-debug.apk)<br />新版预览：随云端构建自动补齐至 [v3.1.1 Release](https://github.com/xubai415660/exam-assistant/releases/tag/v3.1.1)<br />网页端：手机浏览器直访桌面扫码地址 | **`v2.5` APK 稳定兼容桌面内置接收服务**；`3.1.1` 预览 APK 为新签名（安装前需先卸旧版）；手机浏览器免装即用最新界面 |
+| **Android / 网页端** | APK `v2.5`<br />Web `3.1.1` | Android 手机或任意手机浏览器 | 稳定 APK：[exam-assistant-v2.5-android-debug.apk](https://github.com/xubai415660/exam-assistant/releases/download/v3.1.1/exam-assistant-v2.5-android-debug.apk)<br />新版预览：随云端构建自动补齐至 [v3.1.1 Release](https://github.com/xubai415660/exam-assistant/releases/tag/v3.1.1)<br />网页端：手机浏览器直访桌面扫码地址 | **`v2.5` APK 稳定兼容桌面内置接收服务**；`3.1.1` 预览 APK 为新签名（安装前需先卸旧版）；手机浏览器免装即用最新界面 |
 
 <sub>macOS 未公证放行命令：<code>xattr -cr "/Applications/知微 · Lucid.app"</code>；下载校验命令：<code>shasum -a 256 -c SHA256SUMS.txt</code>。</sub>
 
@@ -182,7 +182,7 @@ pnpm dev:desktop
 | 运行共享核心与协议单测 | `pnpm test:all` |
 | 同步扩展与移动资源至桌面端 | `pnpm sync:assets` |
 | 校验浏览器扩展打包参数 | `node scripts/pack-extension.mjs --dry-run` |
-| 打包浏览器扩展 ZIP | `pnpm pack:extension` |
+| 打包浏览器扩展（`.zip` + `.crx`） | `pnpm pack:extension` |
 | 运行桌面端 Rust 单元测试 | `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml` |
 | 运行桌面端 Rust 静态检查 | `cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings` |
 | 构建当前平台桌面安装包 | `pnpm build:desktop` |
@@ -200,17 +200,15 @@ exam-assistant/
 │   └── protocol/       # 三端协同通信协议单一事实源
 ├── assets/             # 品牌图标母版（brand/）与脱敏界面截图（screenshots/）
 ├── scripts/            # 资源同步、扩展打包、APK 重打包与发版说明脚本
-├── releases/           # 稳定基线 APK、SHA256SUMS.txt 与本地打包成品归口目录（大体积安装包不入库）
-└── prompt/             # 00–07 需求、设计、技术、台账、验收、ADR 与发版 SOP
+└── releases/           # 稳定基线 APK、SHA256SUMS.txt 与本地打包成品归口目录（大体积安装包不入库）
 ```
 
-### 项目文档导航
+### 协作与参考入口
 
-详细产品规格、交互设计、数据库与协议架构、里程碑进度及发版验收清单统一维护于 `prompt/` 目录：
-
-- **协作与导航入口**：[prompt/00-文档索引与AI阅读导航.md](prompt/00-文档索引与AI阅读导航.md) · [AGENTS.md](AGENTS.md)
-- **需求、设计与技术**：[01-PRD 需求文档](prompt/01-PRD-需求文档.md) · [02-Design 设计文档](prompt/02-Design-设计文档.md) · [03-Tech 开发文档](prompt/03-Tech-开发文档.md)
-- **台账、验收与治理**：[04-功能台账与迭代变更记录](prompt/04-功能台账与迭代变更记录.md) · [05-验收测试清单与缺陷追踪](prompt/05-验收测试清单与缺陷追踪.md) · [06-产品决策记录 ADR](prompt/06-产品决策记录-ADR.md) · [07-需求评审与发版 SOP](prompt/07-需求评审与发版SOP.md)
+- **开发与协作规范**：[AGENTS.md](AGENTS.md)
+- **三端协同协议定义**：[packages/protocol/src/index.ts](packages/protocol/src/index.ts)
+- **跨端匹配与计费核心**：[packages/shared-core/src/](packages/shared-core/src/)
+- **发版产物校验清单**：[releases/SHA256SUMS.txt](releases/SHA256SUMS.txt)
 
 ---
 
