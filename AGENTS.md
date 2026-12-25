@@ -46,6 +46,7 @@
   - `node_modules/`、`dist/`、`apps/desktop/dist/`、`apps/desktop/src-tauri/target/`、`apps/desktop/src-tauri/resources/`
   - `.build/`、`.venv/`、`__pycache__/`、`*.pyc`
   - `.env` / `.env.*`、`*.db` / `*.sqlite*`、`*.log`、`*.lucidbackup`、`.DS_Store`
+  - 本地打包归口至 `releases/` 的桌面安装包（`*.dmg`/`*.exe`/`*.msi`）、预览版 APK（`Lucid-*.apk`）、`*.idsig` 及临时扩展包（`Lucid-*.zip` / `chrome-extension-v*.zip`），仅作为本地成品存放与上传 GitHub Releases 附件使用，不提交进 Git 历史
   - 任何明文 API Key、Token、`AppSecret`、密码或私钥
 
 ---
@@ -67,10 +68,11 @@ exam-assistant/
 └── prompt/                            # 00–07 需求 / 设计 / 技术 / 台账 / 验收 / ADR / SOP 文档
 ```
 
-**三条硬边界：**
+**四条硬边界：**
 1. 旧版终端脚本（原 `anti-record-receiver/`）已由桌面端 Rust 引擎完全替代并从工作区移除（仅存于 Git 历史供追溯），**禁止**重新引入 Python 终端脚本或外部黑框依赖。
 2. `apps/desktop/src-tauri/resources/` 为构建同步目录，**禁止**手工修改或提交入库；统一通过 `pnpm sync:assets` 生成。
 3. 品牌素材统一归口 `assets/brand/`，示例或测试 `.xlsx` 题库禁止污染仓库根目录（且严禁提交未脱敏内部题库）。
+4. **本地打包产物统一归口 `releases/` 且打包后立即清理构建垃圾**：以后每次本地打包完成（桌面端 `.dmg`/`.exe`/`.msi`、浏览器扩展 `.zip`、Android `.apk` 等最终成品），**一律统一输出或复制到 `/Users/xubai/Desktop/exam-assistant/releases/`**；成品就位并校验后，**必须立即清理全部中间构建与打包资源**（`apps/desktop/src-tauri/target/`、`apps/desktop/src-tauri/resources/`、`apps/desktop/dist/`、临时挂载点、打包暂存目录及 `.DS_Store`），且上述大体积本地成品受 `.gitignore` 保护不提交进 Git 历史。
 
 ---
 
@@ -133,4 +135,5 @@ exam-assistant/
 - **代码与文档同批闭环（硬门禁）**：每次改完代码或新增功能，交付前必须自检并同步维护 `README.md`（按 `prompt/07` 第 4 节）及 `prompt/` 对应文档（至少更新 `04-功能台账` 或 `05-缺陷追踪`，涉及需求/设计/接口/命令变更须同步改 `01`/`02`/`03`），且在最终回复与 `04` Changelog 中显式记录本轮文档修改操作（若确属纯内部重构无需改 `README.md` 或 `prompt/`，须明确说明原因）。
 - **保护本地工作状态**：发现端口占用（`18765`/`18766`）、缺少系统权限（屏幕录制/辅助功能）或默认浏览器为 Safari/Firefox 时，一律走显式检测与友好降级提示，严禁静默吞错或绕过系统权限检查。
 - **扩展路径提醒**：若涉及调整 `apps/extension/` 目录位置，须提醒用户在 `chrome://extensions` 中同步重新加载路径。
+- **本地打包归口与自动清理（硬规范）**：凡执行本地打包（DMG / EXE / ZIP / APK），最终成品一律统一放入 `releases/` 目录（`/Users/xubai/Desktop/exam-assistant/releases/`），完成后必须立即清理 `apps/desktop/src-tauri/target/`、`apps/desktop/src-tauri/resources/`、`apps/desktop/dist/`、临时打包暂存目录及 `.DS_Store`，只保留干净成品与受跟踪文件。
 - **简洁汇报**：最终回复优先给出结论，列出实际改动文件（含同步维护的文档）、验证命令与结果，以及仍需用户决定的事项。

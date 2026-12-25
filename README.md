@@ -109,10 +109,10 @@
 
 | 平台 / 端 | 当前版本 | 系统 / 环境要求 | 获取方式 | 交付与验收状态 |
 | :--- | :---: | :--- | :--- | :--- |
-| **macOS 桌面端** | `3.1.0` | macOS 12+（需授予屏幕录制与辅助功能权限） | Apple Silicon：[Lucid-3.1.0-macos-arm64.dmg](https://github.com/xubai415660/exam-assistant/releases/download/v3.1.0/Lucid-3.1.0-macos-arm64.dmg)（[v3.1.0 Release](https://github.com/xubai415660/exam-assistant/releases/tag/v3.1.0)）<br />Intel：随云端构建补齐至同页，或源码 `pnpm dev:desktop` | **`v3.1.0` 安装包已发布**（含暗夜优先新界面与深浅双主题，未公证首开需放行）；自动化门禁全绿，macOS 新界面实机复验进行中 |
-| **Windows 桌面端** | `3.1.0` | Windows 10 (2004+) / 11（需 WebView2） | [v3.1.0 Release](https://github.com/xubai415660/exam-assistant/releases/tag/v3.1.0) 由云端构建自动补齐 NSIS 安装包；或 Windows 本机源码 `pnpm build:desktop` | **源码已实现**（核心跨端单测通过）；**Windows 原生离线 OCR 待补齐（当前截屏识题自动走视觉大模型）**，原生防录屏与安装包**待 Windows 真机实测** |
-| **浏览器扩展** | `3.1.0` | Chrome / Edge / Brave / Opera / Vivaldi | [Lucid-3.1.0-chrome-extension.zip](https://github.com/xubai415660/exam-assistant/releases/download/v3.1.0/Lucid-3.1.0-chrome-extension.zip) 或直接加载 [`apps/extension/`](apps/extension/)<br />旧版归档：[chrome-extension-v2.5.zip](releases/chrome-extension-v2.5.zip) | **`v3.1.0` 已打包发布**（三模式、`A–F` 六选项换序核对、仅题库未命中清晰诊断与一键全量同步，零多余权限）；单测全绿，待浏览器真机复验 |
-| **Android / 网页端** | APK `v2.5`<br />Web `3.1.0` | Android 手机或任意手机浏览器 | 稳定 APK：[exam-assistant-v2.5-android-debug.apk](releases/exam-assistant-v2.5-android-debug.apk)<br />新版预览：随云端构建补齐至 [v3.1.0 Release](https://github.com/xubai415660/exam-assistant/releases/tag/v3.1.0)<br />网页端：手机浏览器直访桌面扫码地址 | **`v2.5` APK 稳定兼容桌面内置接收服务**；`3.1.0` 预览 APK 为新签名（安装前需先卸旧版）；手机浏览器免装即用最新界面 |
+| **macOS 桌面端** | `3.1.0` | macOS 12+（需授予屏幕录制与辅助功能权限） | Apple Silicon：[Lucid-3.1.0-macos-arm64.dmg](https://github.com/xubai415660/exam-assistant/releases/download/v3.1.0/Lucid-3.1.0-macos-arm64.dmg)<br />Intel：[Lucid-3.1.0-macos-x64.dmg](https://github.com/xubai415660/exam-assistant/releases/download/v3.1.0/Lucid-3.1.0-macos-x64.dmg)（[v3.1.0 Release](https://github.com/xubai415660/exam-assistant/releases/tag/v3.1.0)） | **`v3.1.0` 双架构安装包已发布**（含暗夜优先新界面与深浅双主题，未公证首开需放行）；自动化门禁全绿，macOS 新界面实机复验进行中 |
+| **Windows 桌面端** | `3.1.0` | Windows 10 (2004+) / 11（需 WebView2） | x64 安装包：[Lucid-3.1.0-windows-x64-setup.exe](https://github.com/xubai415660/exam-assistant/releases/download/v3.1.0/Lucid-3.1.0-windows-x64-setup.exe)<br />或本机源码：`pnpm build:desktop` | **`v3.1.0` NSIS 安装包已发布**（CI 全量编译与单测通过，未做 EV 签名）；**Windows 原生离线 OCR 待补齐（当前截屏识题自动走视觉大模型）**，原生防录屏与安装包**待 Windows 真机实测** |
+| **浏览器扩展** | `3.1.0` | Chrome / Edge / Brave / Opera / Vivaldi | [Lucid-3.1.0-chrome-extension.zip](https://github.com/xubai415660/exam-assistant/releases/download/v3.1.0/Lucid-3.1.0-chrome-extension.zip) 或直接加载 [`apps/extension/`](apps/extension/) | **`v3.1.0` 已打包发布**（三模式、`A–F` 六选项换序核对、仅题库未命中清晰诊断与一键全量同步，零多余权限）；单测全绿，待浏览器真机复验 |
+| **Android / 网页端** | APK `v2.5` + `3.1.0` 预览<br />Web `3.1.0` | Android 手机或任意手机浏览器 | 稳定 APK：[exam-assistant-v2.5-android-debug.apk](releases/exam-assistant-v2.5-android-debug.apk)<br />新版预览：[Lucid-3.1.0-android-preview-debug.apk](https://github.com/xubai415660/exam-assistant/releases/download/v3.1.0/Lucid-3.1.0-android-preview-debug.apk)<br />网页端：手机浏览器直访桌面扫码地址 | **`v2.5` APK 稳定兼容桌面内置接收服务**；`3.1.0` 预览 APK 已发布（新签名，安装前需先卸旧版）；手机浏览器免装即用最新界面 |
 
 <sub>macOS 未公证放行命令：<code>xattr -cr "/Applications/知微 · Lucid.app"</code>；下载校验命令：<code>shasum -a 256 -c SHA256SUMS.txt</code>。</sub>
 
@@ -124,7 +124,7 @@
 
 ### 1. 启动桌面端
 
-macOS Apple Silicon 用户可直接下载上方 `v3.1.0` `.dmg` 拖入「应用程序」运行；其他平台或希望源码调试，请运行以下命令启动（需 Node.js 20+、`pnpm` 与 Rust）：
+macOS（Apple Silicon / Intel）与 Windows x64 用户可直接下载上方 `v3.1.0` 安装包运行；如需源码调试，请运行以下命令启动（需 Node.js 20+、`pnpm` 与 Rust）：
 
 ```bash
 git clone https://github.com/xubai415660/exam-assistant.git
@@ -200,7 +200,7 @@ exam-assistant/
 │   └── protocol/       # 三端协同通信协议单一事实源
 ├── assets/             # 品牌图标母版（brand/）与脱敏界面截图（screenshots/）
 ├── scripts/            # 资源同步、扩展打包、APK 重打包与发版说明脚本
-├── releases/           # 仓库归档发布包与 SHA256SUMS.txt
+├── releases/           # 稳定基线 APK、SHA256SUMS.txt 与本地打包成品归口目录（大体积安装包不入库）
 └── prompt/             # 00–07 需求、设计、技术、台账、验收、ADR 与发版 SOP
 ```
 

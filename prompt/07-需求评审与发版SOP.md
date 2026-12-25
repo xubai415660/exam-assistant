@@ -59,7 +59,8 @@ cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets
 ### 步骤 3：打包、合入与自动发布 GitHub Releases
 1. 将验收通过的 `dev` 推送至 `origin/dev`，通过 `--no-ff` 合并入 `main` 并打附注标签（如 `git tag -a v3.0.2 -m "知微 · Lucid v3.0.2"`）推送至远端；
 2. 推送 `v*` 标签后将自动触发 [`.github/workflows/release.yml`](../.github/workflows/release.yml)（亦支持在 GitHub Actions 网页手动 `workflow_dispatch`）：并发完成 **macOS Apple Silicon (`arm64`) / macOS Intel (`x64`) / Windows `x64` (NSIS) / 浏览器扩展 ZIP / Android 预览与稳定 APK / `SHA256SUMS.txt`** 的全平台编译、校验与 GitHub Releases 自动发布；
-3. 核验 GitHub Actions 全部 Job 变绿及 Releases 页面附件可下载后，同步更新根目录 `README.md` 与 `04`/`05` 台账，并确认本地已切回 `dev` 分支开启下一轮迭代。
+3. 核验 GitHub Actions 全部 Job 变绿及 Releases 页面附件可下载后，同步更新根目录 `README.md` 与 `04`/`05` 台账，并确认本地已切回 `dev` 分支开启下一轮迭代；
+4. **本地打包归口与构建清理**：凡在本机执行打包（DMG / EXE / ZIP / APK），成品统一放入仓库根目录 `releases/`（大体积安装包受 `.gitignore` 忽略不入 Git 历史），成品就位校验后须立即清理 `apps/desktop/src-tauri/target/`、`apps/desktop/src-tauri/resources/`、`apps/desktop/dist/`、临时暂存目录及 `.DS_Store`。
 
 ---
 
