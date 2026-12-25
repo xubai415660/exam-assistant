@@ -324,6 +324,8 @@ pub struct ReceiverService {
     last_client_seen_at: Mutex<Option<i64>>,
     auth_failures: Mutex<HashMap<String, AuthFailureWindow>>,
     server_shutdown: Mutex<Option<watch::Sender<bool>>>,
+    server_done: Mutex<Option<watch::Receiver<bool>>>,
+    server_generation: AtomicU64,
     pub tunnel: TunnelManager,
 }
 
@@ -413,6 +415,8 @@ impl ReceiverService {
             last_client_seen_at: Mutex::new(None),
             auth_failures: Mutex::new(HashMap::new()),
             server_shutdown: Mutex::new(None),
+            server_done: Mutex::new(None),
+            server_generation: AtomicU64::new(0),
             tunnel: TunnelManager::new(tunnel_protocol),
         }
     }
@@ -450,19 +454,48 @@ impl ReceiverService {
         *self.bind_error.lock().unwrap() = err;
     }
 
-    pub fn set_server_shutdown(&self, tx: Option<watch::Sender<bool>>) {
-        let old = self.server_shutdown.lock().unwrap().replace_or_take(tx);
+    pub fn next_server_generation(&self) -> u64 {
+        self.server_generation.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    pub fn set_running_if_generation(&self, generation: u64, running: bool, err: Option<String>) -> bool {
+        if self.server_generation.load(Ordering::SeqCst) != generation {
+            return false;
+        }
+        self.set_running(running, err);
+        true
+    }
+
+    pub fn register_server_handles(
+        &self,
+        shutdown_tx: watch::Sender<bool>,
+        done_rx: watch::Receiver<bool>,
+    ) {
+        let old = self.server_shutdown.lock().unwrap().replace(shutdown_tx);
         if let Some(prev) = old {
             let _ = prev.send(true);
         }
+        *self.server_done.lock().unwrap() = Some(done_rx);
     }
 
     pub fn stop_server_and_disconnect(&self) {
+        self.server_generation.fetch_add(1, Ordering::SeqCst);
         if let Some(tx) = self.server_shutdown.lock().unwrap().take() {
             let _ = tx.send(true);
         }
         self.kick_all_sse_clients();
         self.set_running(false, None);
+    }
+
+    /// 异步停止旧服务并限时等待原监听器释放端口，避免换端口/重启时 AddrInUse 或旧退出回调覆写状态。
+    pub async fn stop_server_and_wait(&self) {
+        self.stop_server_and_disconnect();
+        let done_rx = self.server_done.lock().unwrap().take();
+        if let Some(mut rx) = done_rx {
+            if !*rx.borrow() {
+                let _ = tokio::time::timeout(std::time::Duration::from_millis(1500), rx.changed()).await;
+            }
+        }
     }
 
     pub fn current_token(&self) -> String {
@@ -1012,16 +1045,6 @@ impl ReceiverService {
             last_client_seen_at: *self.last_client_seen_at.lock().unwrap(),
         };
         let _ = app.emit("receiver:clients_changed", &ev);
-    }
-}
-
-trait OptionReplaceExt<T> {
-    fn replace_or_take(&mut self, next: Option<T>) -> Option<T>;
-}
-
-impl<T> OptionReplaceExt<T> for Option<T> {
-    fn replace_or_take(&mut self, next: Option<T>) -> Option<T> {
-        std::mem::replace(self, next)
     }
 }
 

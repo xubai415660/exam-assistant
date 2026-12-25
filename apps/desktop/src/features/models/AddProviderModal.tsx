@@ -193,8 +193,7 @@ export function AddProviderModal({
             type="button"
             disabled={busy}
             onClick={() => void handleSave()}
-            className="rounded-lg px-4 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50"
-            style={{ background: "var(--accent-primary)" }}
+            className="btn-primary rounded-lg px-4 py-1.5 text-[12px] font-semibold disabled:opacity-50"
           >
             {busy ? "保存中…" : "创建供应商"}
           </button>

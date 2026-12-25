@@ -435,13 +435,13 @@ function parseAnswerSummary(rawText) {
   if (numbered.qtype) return numbered;
 
   const firstLine = nonEmptyLines[0] || "";
-  const dm = firstLine.match(/^((?:[A-Da-d]{1,4}(?:\s*(?:正确|错误|[对错]))?)|(?:正确|错误|[对错]))\s*[（(]([^）)]+)[）)]/);
+  const dm = firstLine.match(/^((?:[A-Fa-f]{1,6}(?:\s*(?:正确|错误|[对错]))?)|(?:正确|错误|[对错]))\s*[（(]([^）)]+)[）)]/);
   if (dm) {
     out.answer = dm[1].trim();
     out.qtype = dm[2].trim();
   } else {
     out.answer = firstLine;
-    if (/\d+\s*[:：]\s*[A-Da-d]/i.test(firstLine)) {
+    if (/\d+\s*[:：]\s*[A-Fa-f]/i.test(firstLine)) {
       out.qtype = "多题";
     }
   }
@@ -449,7 +449,7 @@ function parseAnswerSummary(rawText) {
 }
 
 function normalizeNumberedAnswers(summary) {
-  const matches = summary.answer.matchAll(/(?:^|[\s,，;；、])(\d{1,3})\s*[:：.、．]\s*([A-D]{1,8}(?:[ \t]*(?:正确|错误|[对错]))?|(?:正确|错误|[对错])|滚屏(?:重识)?)(?:\s*[（(][^）)\r\n]{1,8}[）)])?(?=$|[\s,，;；。、])/gi);
+  const matches = summary.answer.matchAll(/(?:^|[\s,，;；、])(\d{1,3})\s*[:：.、．]\s*([A-F]{1,8}(?:[ \t]*(?:正确|错误|[对错]))?|(?:正确|错误|[对错])|滚屏(?:重识)?)(?:\s*[（(][^）)\r\n]{1,8}[）)])?(?=$|[\s,，;；。、])/gi);
   const answers = new Map();
   for (const [, number, answer] of matches) {
     answers.set(Number(number), answer.toUpperCase().replace(/\s+/g, ""));
@@ -467,8 +467,8 @@ function toCompactBadgeText(answerText) {
   const s = String(answerText || "").replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
   if (!s) return "";
   if (s.includes("滚屏")) return "滚屏";
-  // 多题如 "1:A 2:A 3:C" -> 提取字母串联 "AAC"（最多4字）
-  const multiMatches = [...s.matchAll(/\d+\s*[:：.、．]\s*([A-Da-d]{1,4}|正确|错误|[对错])/g)];
+  // 多题如 "1:A 2:E 3:F" -> 提取字母串联（最多4字）
+  const multiMatches = [...s.matchAll(/\d+\s*[:：.、．]\s*([A-Fa-f]{1,6}|正确|错误|[对错])/g)];
   if (multiMatches.length >= 2) {
     return multiMatches.map((x) => {
       const token = x[1].toUpperCase();
@@ -477,20 +477,20 @@ function toCompactBadgeText(answerText) {
       return token;
     }).join("").slice(0, 4);
   }
-  // 兼容 "A、B、C、D" / "A, B, D" / "A B C" / "ABCD（多选）" / "正确答案：C"
+  // 兼容 "A、B、E、F" / "A, B, E" / "A B C" / "ABEF（多选）" / "正确答案：E"
   const body = s.replace(/^(?:答案|正确答案|选项)\s*[:：]?\s*/i, "").trim();
   const tf = (body.includes("错误") || body.includes("错")) ? "错" : (body.includes("正确") || body.includes("对")) ? "对" : "";
   const head = body.replace(/[（(][^）)]*[）)]/g, " ").trim();
   let letters = "";
-  const separated = head.match(/^([A-Da-d](?:[\s,，、/|&+]+[A-Da-d]){0,3})(?=$|[\s，,。；;])/i);
+  const separated = head.match(/^([A-Fa-f](?:[\s,，、/|&+]+[A-Fa-f]){0,5})(?=$|[\s，,。；;])/i);
   if (separated) {
     const unique = [];
-    for (const ch of separated[1].toUpperCase().replace(/[^A-D]/g, "")) {
+    for (const ch of separated[1].toUpperCase().replace(/[^A-F]/g, "")) {
       if (!unique.includes(ch)) unique.push(ch);
     }
     letters = unique.join("");
   } else {
-    const m = head.match(/\b([A-Da-d]{1,4})\b/) || s.match(/([A-Da-d]{1,4})/);
+    const m = head.match(/\b([A-Fa-f]{1,6})\b/) || s.match(/([A-Fa-f]{1,6})/);
     if (m) letters = m[1].toUpperCase();
   }
   if (letters && tf) return letters.length === 1 ? `${letters}${tf}` : letters.slice(0, 4);
@@ -748,8 +748,17 @@ async function renderBadgeStateForTabUnlocked(tabId, state) {
   if (!Number.isInteger(tabId)) return;
   const { status, rawText, statusText, badgeExtra, summary } = state || {};
   if (status === "done") {
-    const parsed = summary?.answer ? summary : parseAnswerSummary(rawText);
-    const { answer, qtype, reason, question } = parsed;
+    const parsed = summary?.answer || summary?.source === "miss" ? summary : parseAnswerSummary(rawText);
+    const { answer, qtype, reason, question, source, missDetail } = parsed;
+    if (source === "miss" && !answer) {
+      const title = [
+        "仅题库模式未命中（0 Token）",
+        missDetail && `原因：${missDetail}`,
+        question && `题目：${question}`
+      ].filter(Boolean).join("\n");
+      await updateActionBadge(tabId, "未中", "#d97706", title);
+      return;
+    }
     const caption = [badgeExtra, qtype].filter(Boolean).join(" · ");
     const title = [`答案：${answer || "—"}`, caption, reason && `解析：${reason}`, question && `题目：${question}`]
       .filter(Boolean).join("\n");

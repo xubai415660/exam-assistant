@@ -582,12 +582,22 @@ pub fn export_lucid_backup(
     let result = (|| {
         db.backup_to_file(&snapshot_db_path)?;
 
-        // 脱敏处理快照副本：清除 receiver_token 与已配对客户端令牌哈希表中的临时配对状态
+        // 脱敏处理快照副本：启用 secure_delete + 删除敏感表行 + VACUUM 彻底清空空闲页中的明文残留
         {
             let snap_conn = rusqlite::Connection::open(&snapshot_db_path)
                 .map_err(|e| format!("打开快照副本脱敏失败: {e}"))?;
-            let _ = snap_conn.execute("DELETE FROM app_settings WHERE key = 'receiver_token'", []);
-            let _ = snap_conn.execute("DELETE FROM paired_clients", []);
+            snap_conn
+                .execute_batch("PRAGMA secure_delete = ON;")
+                .map_err(|e| format!("启用快照安全擦除失败: {e}"))?;
+            snap_conn
+                .execute("DELETE FROM app_settings WHERE key = 'receiver_token'", [])
+                .map_err(|e| format!("脱敏清除 receiver_token 失败: {e}"))?;
+            snap_conn
+                .execute("DELETE FROM paired_clients", [])
+                .map_err(|e| format!("脱敏清除 paired_clients 失败: {e}"))?;
+            snap_conn
+                .execute_batch("VACUUM;")
+                .map_err(|e| format!("整理脱敏快照数据库失败: {e}"))?;
         }
 
         let db_bytes = std::fs::read(&snapshot_db_path)
@@ -730,26 +740,49 @@ pub fn restore_lucid_backup(
         // 使用 SQLite Online Backup API 原子替换当前数据库
         db.restore_from_file(&extracted_db)?;
 
-        // 恢复可选截图目录（严格防范 Zip Slip 路径穿越）
+        // 恢复可选截图目录（严格防范跨平台 Zip Slip、Windows 盘符前缀与超大条目炸弹）
+        const MAX_CAPTURE_ENTRY_BYTES: u64 = 20 * 1024 * 1024;
         let mut restored_captures = 0usize;
         let cap_root = app_data_dir.join("captures");
         for i in 0..archive.len() {
-            if let Ok(mut entry) = archive.by_index(i) {
+            if let Ok(entry) = archive.by_index(i) {
+                if entry.is_dir() {
+                    continue;
+                }
                 let name = entry.name().map(|c| c.into_owned()).unwrap_or_default();
                 if let Some(rel) = name.strip_prefix("captures/") {
-                    if rel.is_empty()
-                        || rel.contains("..")
-                        || rel.starts_with('/')
-                        || rel.starts_with('\\')
-                    {
+                    if rel.is_empty() || rel.contains(':') || rel.contains('\\') {
                         continue;
                     }
-                    let dst = cap_root.join(rel);
+                    let rel_path = Path::new(rel);
+                    let mut safe_parts = Vec::new();
+                    let mut valid = true;
+                    for comp in rel_path.components() {
+                        match comp {
+                            std::path::Component::Normal(part) => safe_parts.push(part),
+                            _ => {
+                                valid = false;
+                                break;
+                            }
+                        }
+                    }
+                    if !valid || safe_parts.is_empty() {
+                        continue;
+                    }
+                    let mut dst = cap_root.clone();
+                    for part in safe_parts {
+                        dst.push(part);
+                    }
                     if let Some(parent) = dst.parent() {
                         let _ = std::fs::create_dir_all(parent);
                     }
                     let mut buf = Vec::new();
-                    if entry.read_to_end(&mut buf).is_ok() && std::fs::write(&dst, &buf).is_ok() {
+                    let limited = entry.take(MAX_CAPTURE_ENTRY_BYTES + 1);
+                    let mut reader = limited;
+                    if reader.read_to_end(&mut buf).is_ok()
+                        && (buf.len() as u64) <= MAX_CAPTURE_ENTRY_BYTES
+                        && std::fs::write(&dst, &buf).is_ok()
+                    {
                         restored_captures += 1;
                     }
                 }
@@ -949,15 +982,35 @@ mod tests {
         let seeded = seed_mock_exam_bank(&db, &bank_svc).unwrap();
         assert_eq!(seeded.total_count, 4);
 
-        // 写入一个模拟原图
+        // 写入模拟 receiver_token 与原图，验证导出后 SQLite 原始二进制页中零明文残留
+        let secret_receiver_tok = "tok_ultra_secret_receiver_9988776655";
+        db.set_setting(
+            "receiver_token",
+            &serde_json::to_string(secret_receiver_tok).unwrap(),
+        )
+        .unwrap();
+
         let cap_file = dir.join("captures").join("2026-12").join("sample.jpg");
         std::fs::create_dir_all(cap_file.parent().unwrap()).unwrap();
         std::fs::write(&cap_file, b"FAKE_JPEG_DATA").unwrap();
 
         let backup_file = dir.join("export.lucidbackup");
-        let exp = export_lucid_backup(&db, &dir, "0.1.0", &backup_file, true).unwrap();
+        let exp = export_lucid_backup(&db, &dir, "3.1.0", &backup_file, true).unwrap();
         assert!(!exp.manifest.includes_secrets);
         assert_eq!(exp.manifest.capture_files, 1);
+
+        // 严格断言：导出包内的 lucid.db 原始字节中不可包含明文 receiver_token（secure_delete + VACUUM）
+        {
+            let mut zip_check = ZipArchive::new(std::fs::File::open(&backup_file).unwrap()).unwrap();
+            let mut db_entry = zip_check.by_name("lucid.db").unwrap();
+            let mut raw_db = Vec::new();
+            db_entry.read_to_end(&mut raw_db).unwrap();
+            let needle = secret_receiver_tok.as_bytes();
+            assert!(
+                !raw_db.windows(needle.len()).any(|w| w == needle),
+                "导出备份的 SQLite 二进制页中严禁残留明文 receiver_token"
+            );
+        }
 
         // 清空本地原图并删库内题库，模拟新机器或误删后恢复
         let purged = purge_all_captures(&db, &dir).unwrap();
@@ -994,6 +1047,49 @@ mod tests {
         assert!(!content.contains("sk-secret-token-1234567890"));
         assert!(!content.contains("abc123456"));
         assert!(content.contains("[REDACTED]"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn backup_restore_rejects_zip_slip_and_windows_drive_prefix() {
+        let (db, bank_svc, dir) = temp_workspace();
+        let backup_file = dir.join("base.lucidbackup");
+        export_lucid_backup(&db, &dir, "3.1.0", &backup_file, false).unwrap();
+
+        // 复制基础备份并注入恶意路径条目（../ 穿越、Windows 盘符前缀 C:/ 与反斜杠）
+        let evil_zip_path = dir.join("evil.lucidbackup");
+        {
+            let mut src_zip = ZipArchive::new(std::fs::File::open(&backup_file).unwrap()).unwrap();
+            let mut dst_zip = ZipWriter::new(std::fs::File::create(&evil_zip_path).unwrap());
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            for i in 0..src_zip.len() {
+                let mut entry = src_zip.by_index(i).unwrap();
+                let name = entry.name().unwrap().to_string();
+                let mut data = Vec::new();
+                entry.read_to_end(&mut data).unwrap();
+                dst_zip.start_file(name, opts).unwrap();
+                dst_zip.write_all(&data).unwrap();
+            }
+            for bad in [
+                "captures/../escape.txt",
+                "captures/C:/Windows/evil.txt",
+                "captures/2026-12\\evil.txt",
+            ] {
+                dst_zip.start_file(bad, opts).unwrap();
+                dst_zip.write_all(b"EVIL").unwrap();
+            }
+            dst_zip.start_file("captures/2026-12/safe.jpg", opts).unwrap();
+            dst_zip.write_all(b"SAFE").unwrap();
+            dst_zip.finish().unwrap();
+        }
+
+        let res = restore_lucid_backup(&db, &bank_svc, &dir, &evil_zip_path).unwrap();
+        assert!(res.ok);
+        assert_eq!(res.restored_captures, 1);
+        assert!(dir.join("captures/2026-12/safe.jpg").exists());
+        assert!(!dir.join("escape.txt").exists());
+        assert!(!dir.join("captures/C:/Windows/evil.txt").exists());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

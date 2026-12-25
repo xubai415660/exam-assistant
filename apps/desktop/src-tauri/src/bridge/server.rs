@@ -563,9 +563,27 @@ struct HistorySyncQuery {
     limit: Option<usize>,
 }
 
-fn leading_letter_re() -> &'static Regex {
+fn leading_upper_letter_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^([A-Fa-f])\s*[.、．:：)）]\s*(.+)$").unwrap())
+    RE.get_or_init(|| Regex::new(r"^([A-F])\s*[.、．:：)）]\s*(.+)$").unwrap())
+}
+
+fn leading_lower_letter_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    // 对齐 matcher/mod.rs：小写点号后必须带空白，避免误拆代码属性如 "a.b"
+    RE.get_or_init(|| Regex::new(r"^([a-f])\s*(?:[、．:：)）]\s*|\.\s+)(.+)$").unwrap())
+}
+
+fn split_leading_option_letter(raw: &str) -> Option<(String, String)> {
+    leading_upper_letter_re()
+        .captures(raw)
+        .or_else(|| leading_lower_letter_re().captures(raw))
+        .map(|cap| {
+            (
+                cap.get(1).unwrap().as_str().to_ascii_uppercase(),
+                cap.get(2).unwrap().as_str().trim().to_string(),
+            )
+        })
 }
 
 /// 严格保留结构化选项真实字母（A–F），彻底杜绝按数组下标硬猜 A/B/C/D；仅对旧版纯字符串做向后兼容
@@ -585,11 +603,8 @@ fn parse_bridge_options(opts: &[BridgeOptionInput]) -> Vec<PageOption> {
                     .map(|s| s.to_ascii_uppercase());
                 let (resolved_letter, resolved_text) = if let Some(l) = explicit_letter {
                     (l, raw_text.to_string())
-                } else if let Some(cap) = leading_letter_re().captures(raw_text) {
-                    (
-                        cap.get(1).unwrap().as_str().to_ascii_uppercase(),
-                        cap.get(2).unwrap().as_str().trim().to_string(),
-                    )
+                } else if let Some((l, rest)) = split_leading_option_letter(raw_text) {
+                    (l, rest)
                 } else {
                     (String::new(), raw_text.to_string())
                 };
@@ -603,10 +618,10 @@ fn parse_bridge_options(opts: &[BridgeOptionInput]) -> Vec<PageOption> {
                 if raw_text.is_empty() {
                     continue;
                 }
-                if let Some(cap) = leading_letter_re().captures(raw_text) {
+                if let Some((l, rest)) = split_leading_option_letter(raw_text) {
                     out.push(PageOption {
-                        letter: cap.get(1).unwrap().as_str().to_ascii_uppercase(),
-                        text: cap.get(2).unwrap().as_str().trim().to_string(),
+                        letter: l,
+                        text: rest,
                     });
                 } else {
                     let fallback_letter = char::from(b'A' + (idx as u8).min(25)).to_string();
@@ -1410,6 +1425,7 @@ async fn handle_bridge_solve(
                         raw: String::new(),
                     },
                 );
+                done.record.layout = "multi".to_string();
                 done.record.answer = merged.answer;
                 done.record.qtype = merged.qtype;
                 done.record.reason = merged.reason;
@@ -1422,26 +1438,18 @@ async fn handle_bridge_solve(
                 done.hud_payload.qtype = done.record.qtype.clone();
                 done.hud_payload.reason = done.record.reason.clone();
                 done.hud_payload.model = done.record.display_model.clone();
+                // 局部更新合并后的答案与命中明细，保留已落盘的 ocr_text（及 FTS 索引）与 raw_output
                 let _ = state.with_db(|db| {
-                    finalize_solve_record(
+                    crate::solve::history::patch_solve_record_hybrid_merge(
                         db,
-                        &FinalizeSolveUpdate {
-                            id: done.record.id.clone(),
-                            layout: done.record.layout.clone(),
-                            result_source: done.record.result_source.clone(),
-                            status: done.record.status.clone(),
-                            ocr_text: String::new(),
-                            qtype: done.record.qtype.clone(),
-                            question_text: done.record.question_text.clone(),
-                            options: done.record.options.clone(),
-                            answer: done.record.answer.clone(),
-                            reason: done.record.reason.clone(),
-                            raw_output: String::new(),
-                            bank_hits: done.record.bank_hits.clone(),
-                            display_model: done.record.display_model.clone(),
-                            used_backup: done.record.used_backup,
-                            total_duration_ms: done.record.total_duration_ms,
-                        },
+                        &done.record.id,
+                        &done.record.layout,
+                        &done.record.result_source,
+                        &done.record.qtype,
+                        &done.record.answer,
+                        &done.record.reason,
+                        &done.record.bank_hits,
+                        &done.record.display_model,
                     )
                 });
             }

@@ -3,13 +3,18 @@ import {
   AlertTriangle,
   Archive,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Database,
   Download,
   ExternalLink,
   FileJson,
   FlaskConical,
   HardDrive,
+  KeyRound,
   RotateCcw,
+  ScanText,
+  Shield,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -19,8 +24,11 @@ import { useEffect, useRef, useState } from "react";
 import {
   ipc,
   isTauriRuntime,
+  type DbSelfTestResult,
+  type HudDisplayPayload,
   type MaintenanceSettings,
-  type SystemDiagnostics
+  type SystemDiagnostics,
+  type VaultRoundtripResult
 } from "../../lib/ipc";
 
 interface SettingsPageProps {
@@ -47,6 +55,9 @@ export function SettingsPage({
   const [busy, setBusy] = useState("");
   const [toast, setToast] = useState<{ kind: "ok" | "warn" | "err"; text: string } | null>(null);
   const [confirmPurge, setConfirmPurge] = useState(false);
+  const [advancedDiagOpen, setAdvancedDiagOpen] = useState(false);
+  const [dbTest, setDbTest] = useState<DbSelfTestResult | null>(null);
+  const [vaultTest, setVaultTest] = useState<VaultRoundtripResult | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   const loadSettings = async () => {
@@ -245,13 +256,31 @@ export function SettingsPage({
     }
   };
 
+  const handlePushSampleHud = async () => {
+    if (!isTauriRuntime()) return;
+    const payload: HudDisplayPayload = {
+      status: "done",
+      answer: "1:A  2:ABD  3:A对",
+      qtype: "同屏多题(3道)",
+      sourceLabel: "题库 + 模型混合",
+      model: "题库+qwen3-vl-plus",
+      reason: "1: 命中本地题库\n2: 命中本地题库\n3: 模型补齐（let/const 存在 TDZ）",
+      question: "同屏多题混合演示",
+      latencyMs: 680,
+      timestamp: Date.now(),
+      usedBackup: false
+    };
+    await ipc.pushHudPayload(payload, true);
+    showToast("ok", "已推送同屏多题演示数据至独立防录屏浮窗。");
+  };
+
   return (
     <div className="mx-auto flex max-w-[1040px] flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-[19px] font-semibold tracking-tight">设置、迁移与数据安全</h1>
-          <p className="mt-1 text-[12.5px]" style={{ color: "var(--text-secondary)" }}>
-            离线模拟考场演练、首次启动引导、旧版扩展配置迁移、原图隐私策略、一致性快照备份与 24h 脱敏诊断。
+          <h1 className="text-[18px] font-semibold tracking-tight">设置与生态</h1>
+          <p className="mt-0.5 text-[12.5px]" style={{ color: "var(--text-secondary)" }}>
+            离线模拟考场演练、首次启动引导、旧版扩展配置迁移、原图隐私策略、快照备份与底层高级诊断。
           </p>
         </div>
         <span
@@ -262,7 +291,7 @@ export function SettingsPage({
             color: "var(--text-secondary)"
           }}
         >
-          v{diag?.appVersion || "3.0.3"} · {diag?.os || "desktop"}/{diag?.arch || "arch"}
+          v{diag?.appVersion || "3.1.0"} · {diag?.os || "desktop"}/{diag?.arch || "arch"}
         </span>
       </div>
 
@@ -309,8 +338,7 @@ export function SettingsPage({
             <button
               type="button"
               onClick={() => void handleOpenMockExam()}
-              className="flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12px] font-semibold text-white"
-              style={{ background: "var(--accent-primary)" }}
+              className="btn-primary flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12px] font-semibold"
             >
               <ExternalLink size={13} />
               <span>打开模拟考场演练窗 ↗</span>
@@ -425,8 +453,7 @@ export function SettingsPage({
               type="button"
               disabled={busy === "import_legacy"}
               onClick={() => void handleImportLegacyConfig()}
-              className="flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50"
-              style={{ background: "var(--accent-primary)" }}
+              className="btn-primary flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12px] font-semibold disabled:opacity-50"
             >
               <Upload size={13} />
               <span>{busy === "import_legacy" ? "导入中…" : "导入旧版扩展配置 JSON"}</span>
@@ -532,8 +559,7 @@ export function SettingsPage({
                   type="button"
                   disabled={busy === "purge"}
                   onClick={() => void handlePurgeCaptures()}
-                  className="rounded-lg px-2.5 py-1 text-[11px] font-semibold text-white"
-                  style={{ background: "var(--semantic-danger)" }}
+                  className="btn-danger-solid rounded-lg px-2.5 py-1 text-[11px] font-semibold"
                 >
                   确认清空
                 </button>
@@ -576,8 +602,7 @@ export function SettingsPage({
               type="button"
               disabled={busy === "backup_export"}
               onClick={() => void handleExportBackup()}
-              className="flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50"
-              style={{ background: "var(--accent-primary)" }}
+              className="btn-primary flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12px] font-semibold disabled:opacity-50"
             >
               <Download size={13} />
               <span>{busy === "backup_export" ? "打包中…" : "导出 .lucidbackup"}</span>
@@ -611,6 +636,74 @@ export function SettingsPage({
           </div>
         </section>
       </div>
+
+      {/* 开发者与底层高级诊断（从原工作台底部迁入，默认折叠，消除首屏工程术语噪音） */}
+      <section className="codex-card px-5 py-3.5">
+        <button
+          type="button"
+          onClick={() => setAdvancedDiagOpen((v) => !v)}
+          className="flex w-full items-center justify-between text-[12.5px] font-medium"
+          style={{ color: "var(--text-secondary)" }}
+        >
+          <span className="flex items-center gap-2">
+            <Shield size={14} style={{ color: "var(--semantic-success)" }} />
+            <span>高级诊断与系统底座探针（默认折叠 · 供排障使用）</span>
+          </span>
+          {advancedDiagOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+        </button>
+
+        {advancedDiagOpen && (
+          <div
+            className="mt-3 space-y-3 border-t pt-3"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <div
+              className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono-num text-[11.5px]"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <span>SQLite: {diag?.db.journalMode.toUpperCase() || "WAL"}</span>
+              <span>已注册全局热键: {diag?.hud.registeredShortcuts.length ?? 0} 组</span>
+              <span>浮窗防录屏级别: sharingType={diag?.hud.actualSharingType ?? 0}</span>
+              <span>数据目录: {diag?.db.path || "local"}</span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handlePushSampleHud()}
+                className="btn-secondary flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px]"
+              >
+                <ScanText size={12.5} />
+                <span>推送多题演示至浮窗</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void ipc.runDbSelfTest().then(setDbTest)}
+                className="btn-secondary flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px]"
+              >
+                <Database size={12.5} />
+                <span>
+                  {dbTest ? `SQLite WAL/FTS5 通过 (${dbTest.elapsedMs}ms)` : "运行 SQLite FTS5 自检"}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void ipc.testVaultRoundtrip().then(setVaultTest)}
+                className="btn-secondary flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px]"
+              >
+                <KeyRound size={12.5} />
+                <span>
+                  {vaultTest
+                    ? vaultTest.ok
+                      ? `Keyring 通过 (${vaultTest.maskedPreview})`
+                      : "Keyring 失败"
+                    : "测试 Keyring 钥匙串"}
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
     </div>
   );
 }

@@ -7,7 +7,7 @@ import {
   Tag,
   X
 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ipc,
   isTauriRuntime,
@@ -120,6 +120,20 @@ export function UsageLogTable({
   );
   const [scrollTop, setScrollTop] = useState(0);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  // 切换日期/状态筛选或列表缩短时重置虚拟滚动偏移，防止切片越界整屏空白
+  useEffect(() => {
+    const maxScroll = Math.max(0, logs.length * ROW_HEIGHT - VIEWPORT_HEIGHT);
+    if (scrollTop > maxScroll) {
+      if (scrollRef.current) scrollRef.current.scrollTop = 0;
+      setScrollTop(0);
+    }
+  }, [logs.length, scrollTop]);
+
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    setScrollTop(0);
+  }, [selectedDate, statusGroup]);
 
   // 行内补录单价与询问回算状态
   const [priceTarget, setPriceTarget] = useState<QuickPriceTarget | null>(null);
@@ -768,8 +782,7 @@ export function UsageLogTable({
                     type="button"
                     disabled={priceBusy}
                     onClick={() => void handleSaveQuickPrice()}
-                    className="rounded-lg px-4 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50"
-                    style={{ background: "var(--accent-primary)" }}
+                    className="btn-primary rounded-lg px-4 py-1.5 text-[12px] font-semibold disabled:opacity-50"
                   >
                     {priceBusy ? "保存中…" : "保存单价"}
                   </button>
@@ -800,8 +813,7 @@ export function UsageLogTable({
                     type="button"
                     disabled={priceBusy}
                     onClick={() => void handleConfirmRecalc()}
-                    className="flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50"
-                    style={{ background: "var(--semantic-success)" }}
+                    className="btn-success-solid flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-[12px] font-semibold disabled:opacity-50"
                   >
                     <RefreshCw size={12} className={priceBusy ? "animate-spin" : ""} />
                     <span>{priceBusy ? "回算中…" : "立即回算历史成本"}</span>

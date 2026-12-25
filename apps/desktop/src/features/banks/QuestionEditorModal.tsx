@@ -267,8 +267,7 @@ export function QuestionEditorModal({
           <button
             type="submit"
             disabled={saving || !prompt.trim() || !answer.trim()}
-            className="rounded-lg px-4 py-1.5 text-[12.5px] font-medium text-white disabled:opacity-50"
-            style={{ background: "var(--accent-primary)" }}
+            className="btn-primary rounded-lg px-4 py-1.5 text-[12.5px] font-medium disabled:opacity-50"
           >
             {saving ? "保存中…" : "保存并刷新索引"}
           </button>

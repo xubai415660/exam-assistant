@@ -559,9 +559,20 @@ impl BridgeService {
             browser_name.trim().to_string()
         };
 
+        let mut revoked_ids: Vec<String> = Vec::new();
         db.with_conn(|conn| {
-            // 同一 extension_id 重新配对时自动吊销旧记录，避免冗余列表项
+            // 同一 extension_id 重新配对时自动吊销旧记录，避免冗余列表项与遗留 SSE 广播
             if !clean_ext_id.is_empty() {
+                if let Ok(mut stmt) = conn.prepare(
+                    "SELECT id FROM paired_clients
+                     WHERE client_type = 'extension' AND client_identifier = ?1 AND revoked_at IS NULL",
+                ) {
+                    if let Ok(rows) = stmt.query_map(params![clean_ext_id], |r| r.get::<_, String>(0)) {
+                        for cid in rows.flatten() {
+                            revoked_ids.push(cid);
+                        }
+                    }
+                }
                 conn.execute(
                     "UPDATE paired_clients SET revoked_at = ?1
                      WHERE client_type = 'extension' AND client_identifier = ?2 AND revoked_at IS NULL",
@@ -579,6 +590,17 @@ impl BridgeService {
             .map_err(|e| format!("保存配对客户端失败: {e}"))?;
             Ok(())
         })?;
+
+        if !revoked_ids.is_empty() {
+            let mut map = self.sse_clients.lock().unwrap();
+            for old_id in revoked_ids {
+                if let Some(handles) = map.remove(&old_id) {
+                    for tx in handles {
+                        let _ = tx.send(true);
+                    }
+                }
+            }
+        }
 
         Ok((id, raw_token, sync_mode, cfg_ver))
     }

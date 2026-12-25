@@ -299,6 +299,7 @@ pub fn record_api_request_log(db: &Database, input: &ApiRequestLogInput) -> Resu
     let is_ok = if input.status == "ok" { 1i64 } else { 0i64 };
     let rollup_usd = input.cost_usd.unwrap_or(0.0);
     let rollup_cny = input.cost_cny.unwrap_or(0.0);
+    let safe_error_message = crate::maintenance::redact_sensitive_text(&input.error_message);
 
     db.with_conn(|conn| {
         let tx = conn
@@ -351,7 +352,7 @@ pub fn record_api_request_log(db: &Database, input: &ApiRequestLogInput) -> Resu
                 input.reasoning_ms,
                 input.total_ms,
                 input.tokens_per_sec,
-                input.error_message,
+                safe_error_message,
             ],
         )
         .map_err(|e| format!("写入 api_request_logs 失败: {e}"))?;

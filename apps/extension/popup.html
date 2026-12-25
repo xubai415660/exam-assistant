@@ -296,6 +296,8 @@
     }
     .popup-body::-webkit-scrollbar { width: 5px; }
     .popup-body::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 999px; }
+    /* 防止固定高度弹窗内 flex 容器压缩卡片与折叠手风琴导致裁切 */
+    .popup-body > * { flex-shrink: 0; }
 
     /* 1. 识题策略三段分段器 */
     .strategy-card {
@@ -576,8 +578,11 @@
       overflow-y: auto;
       font-size: 11.5px;
       color: var(--text-secondary);
-      white-space: pre-wrap;
       overflow-wrap: anywhere;
+    }
+    #latestReasonText,
+    #latestQuestionText {
+      white-space: pre-wrap;
     }
     .result-fold-block {
       padding: 6px 8px;
@@ -923,10 +928,23 @@
       font-size: 11px;
     }
     .bm-row.is-bound { border-color: rgba(16, 185, 129, 0.45); background: var(--emerald-soft); }
-    .bm-left { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; }
+    .bm-left,
+    .bm-row-main { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; }
+    .bm-meta { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; }
     .bm-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .bm-tag {
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--emerald-soft);
+      color: var(--emerald-text);
+      font-size: 9.5px;
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+    .bm-tag.readonly { background: var(--bg-elevated); color: var(--text-muted); }
     .bm-actions { display: flex; align-items: center; gap: 3px; flex-shrink: 0; }
-    .bm-act {
+    .bm-act,
+    .bm-act-btn {
       padding: 2px 6px;
       border-radius: 5px;
       border: 1px solid var(--border-strong);
@@ -935,7 +953,12 @@
       font-size: 10px;
       cursor: pointer;
     }
-    .bm-act.is-active { background: var(--emerald); border-color: var(--emerald); color: #ffffff; }
+    .bm-act:hover,
+    .bm-act-btn:hover { color: var(--text-primary); border-color: var(--accent); }
+    .bm-act.is-active,
+    .bm-act-btn.primary { background: var(--emerald); border-color: var(--emerald); color: #ffffff; }
+    .bm-rename-form { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
+    .bm-rename-form input { flex: 1; min-width: 0; }
     .bm-empty { font-size: 11px; color: var(--text-muted); padding: 8px; text-align: center; }
 
     .slider-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 7px; font-size: 11.5px; }

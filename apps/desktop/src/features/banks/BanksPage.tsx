@@ -12,10 +12,11 @@ import {
   FolderPlus,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   Upload
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ipc,
   isTauriRuntime,
@@ -65,6 +66,8 @@ export function BanksPage({
   const [newBankOpen, setNewBankOpen] = useState(false);
   const [newBankName, setNewBankName] = useState("");
   const [newBankDesc, setNewBankDesc] = useState("");
+  const [seedingMock, setSeedingMock] = useState(false);
+  const querySeqRef = useRef<number>(0);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -76,6 +79,7 @@ export function BanksPage({
 
   const loadQuestions = useCallback(async () => {
     if (!isTauriRuntime()) return;
+    const seq = ++querySeqRef.current;
     setLoadingQuestions(true);
     try {
       const res = await ipc.queryQuestions({
@@ -85,11 +89,15 @@ export function BanksPage({
         page,
         pageSize: PAGE_SIZE
       });
+      if (seq !== querySeqRef.current) return;
       setQuestionPage(res);
     } catch (err) {
+      if (seq !== querySeqRef.current) return;
       setBanner({ tone: "err", text: `加载题目失败：${String(err)}` });
     } finally {
-      setLoadingQuestions(false);
+      if (seq === querySeqRef.current) {
+        setLoadingQuestions(false);
+      }
     }
   }, [selectedBankId, qtypeFilter, debouncedKw, page]);
 
@@ -231,6 +239,25 @@ export function BanksPage({
     }
   };
 
+  const handleSeedMockBank = async () => {
+    if (!isTauriRuntime() || seedingMock) return;
+    setSeedingMock(true);
+    try {
+      const bank = await ipc.seedMockExamBank();
+      setSelectedBankId(bank.id);
+      setPage(0);
+      await onBanksChanged();
+      setBanner({
+        tone: "ok",
+        text: `已写入并启用内置示例库「${bank.name}」（${bank.totalCount} 题），现可在模拟考场体验 0 Token 秒匹配。`
+      });
+    } catch (err) {
+      setBanner({ tone: "err", text: `写入示例题库失败：${String(err)}` });
+    } finally {
+      setSeedingMock(false);
+    }
+  };
+
   const handleSaveQuestion = async (payload: UpsertQuestionPayload) => {
     setSavingQuestion(true);
     try {
@@ -290,8 +317,7 @@ export function BanksPage({
           <button
             type="button"
             onClick={handlePickImportFile}
-            className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-medium text-white"
-            style={{ background: "var(--accent-primary)" }}
+            className="btn-primary flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-medium"
           >
             <Upload size={13} />
             <span>导入题库 (.xlsx / .csv / .json)</span>
@@ -396,8 +422,7 @@ export function BanksPage({
           />
           <button
             type="submit"
-            className="rounded-lg px-3.5 py-1.5 text-[12px] font-medium text-white"
-            style={{ background: "var(--accent-primary)" }}
+            className="btn-primary rounded-lg px-3.5 py-1.5 text-[12px] font-medium"
           >
             创建
           </button>
@@ -409,34 +434,48 @@ export function BanksPage({
         {/* 左栏：题库启停与管理列表 */}
         <section className="codex-card flex min-h-0 flex-col overflow-hidden">
           <div
-            className="flex items-center justify-between border-b px-3.5 py-2.5 text-[12px] font-semibold"
+            className="border-b px-3.5 py-2.5"
             style={{ borderColor: "var(--border-subtle)" }}
           >
-            <span>本地题库列表</span>
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedBankId("");
-                setPage(0);
-              }}
-              className="rounded px-2 py-0.5 text-[11px]"
-              style={{
-                background: selectedBankId === "" ? "var(--accent-soft)" : "transparent",
-                color: selectedBankId === "" ? "var(--accent-primary)" : "var(--text-muted)"
-              }}
-            >
-              查看全部
-            </button>
+            <div className="flex items-center justify-between text-[12px] font-semibold">
+              <span>本地题库列表</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedBankId("");
+                  setPage(0);
+                }}
+                className="rounded px-2 py-0.5 text-[11px]"
+                style={{
+                  background: selectedBankId === "" ? "var(--accent-soft)" : "transparent",
+                  color: selectedBankId === "" ? "var(--accent-primary)" : "var(--text-muted)"
+                }}
+              >
+                查看全部
+              </button>
+            </div>
+            <p className="mt-1 text-[10.5px]" style={{ color: "var(--text-muted)" }}>
+              开启右侧开关的题库将参与识题时的本地 0 Token 优先匹配
+            </p>
           </div>
 
           <div className="flex-1 space-y-2 overflow-y-auto p-2.5">
             {banks.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-12 text-center">
+              <div className="flex flex-col items-center justify-center px-3 py-10 text-center">
                 <BookOpen size={24} style={{ color: "var(--text-muted)" }} />
                 <p className="mt-2 text-[12.5px] font-medium">尚未导入题库</p>
-                <p className="mt-1 px-4 text-[11.5px]" style={{ color: "var(--text-muted)" }}>
-                  点击上方导入 Excel / CSV / JSON 或直接迁入 QuizLens 的 qbank.db
+                <p className="mt-1 text-[11.5px]" style={{ color: "var(--text-muted)" }}>
+                  可导入自有 Excel / CSV / JSON 或 QuizLens，也可先写入 4 题示例库快速演练
                 </p>
+                <button
+                  type="button"
+                  disabled={seedingMock}
+                  onClick={() => void handleSeedMockBank()}
+                  className="btn-primary mt-3 flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11.5px] font-semibold disabled:opacity-50"
+                >
+                  <Sparkles size={12} />
+                  <span>{seedingMock ? "写入中…" : "一键写入 4 题示例库"}</span>
+                </button>
               </div>
             ) : (
               banks.map((bank) => {
@@ -477,8 +516,11 @@ export function BanksPage({
                         }}
                       >
                         <span
-                          className="absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform"
-                          style={{ left: bank.enabled ? "18px" : "2px" }}
+                          className="absolute top-0.5 h-4 w-4 rounded-full shadow transition-transform"
+                          style={{
+                            left: bank.enabled ? "18px" : "2px",
+                            background: bank.enabled ? "var(--btn-success-fg)" : "var(--text-primary)"
+                          }}
                         />
                       </button>
                     </div>

@@ -226,13 +226,11 @@ impl TunnelManager {
                     }
                 }
 
-                // 进程退出收尾：回收 child 并更新状态
-                let exited_unexpectedly = {
+                // 进程退出收尾：在锁外严格 kill + wait 回收 child，杜绝僵尸进程
+                let (exited_unexpectedly, child_to_reap) = {
                     let mut inner = manager.inner.lock().unwrap();
                     if inner.generation == gen && inner.enabled {
-                        if let Some(mut c) = inner.child.take() {
-                            let _ = c.start_kill();
-                        }
+                        let child_opt = inner.child.take();
                         inner.enabled = false;
                         inner.public_url.clear();
                         inner.status = "error".to_string();
@@ -240,11 +238,15 @@ impl TunnelManager {
                             inner.last_error =
                                 "cloudflared 隧道进程已退出，请检查网络或切换 http2 协议重试。".to_string();
                         }
-                        true
+                        (true, child_opt)
                     } else {
-                        false
+                        (false, None)
                     }
                 };
+                if let Some(mut c) = child_to_reap {
+                    let _ = c.start_kill();
+                    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), c.wait()).await;
+                }
                 if exited_unexpectedly {
                     cb();
                 }
@@ -285,7 +287,12 @@ impl TunnelManager {
         };
         if let Some(mut child) = child_opt {
             let _ = child.start_kill();
-            let _ = child.try_wait();
+            for _ in 0..15 {
+                if matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
         }
     }
 }

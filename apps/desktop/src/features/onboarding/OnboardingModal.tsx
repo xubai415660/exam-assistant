@@ -168,7 +168,11 @@ export function OnboardingModal({
                       : active
                         ? "var(--accent-primary)"
                         : "var(--bg-surface)",
-                    color: done || active ? "#fff" : "var(--text-muted)",
+                    color: done
+                      ? "var(--btn-success-fg)"
+                      : active
+                        ? "var(--btn-accent-fg)"
+                        : "var(--text-muted)",
                     border: done || active ? "none" : "1px solid var(--border-strong)"
                   }}
                 >
@@ -242,8 +246,7 @@ export function OnboardingModal({
                   <button
                     type="button"
                     onClick={() => void ipc.openScreenCaptureSettings()}
-                    className="shrink-0 rounded-lg px-3 py-1.5 text-[11.5px] font-semibold text-white"
-                    style={{ background: "var(--accent-primary)" }}
+                    className="btn-primary shrink-0 rounded-lg px-3 py-1.5 text-[11.5px] font-semibold"
                   >
                     前往授权 ↗
                   </button>
@@ -410,8 +413,7 @@ export function OnboardingModal({
                       type="button"
                       disabled={busy === "seed"}
                       onClick={() => void handleSeedMockBank()}
-                      className="flex-1 rounded-lg px-2.5 py-1.5 text-[11.5px] font-semibold text-white disabled:opacity-50"
-                      style={{ background: "var(--accent-primary)" }}
+                      className="btn-primary flex-1 rounded-lg px-2.5 py-1.5 text-[11.5px] font-semibold disabled:opacity-50"
                     >
                       {busy === "seed" ? "写入中…" : "写入 4 题示例库"}
                     </button>
@@ -461,8 +463,7 @@ export function OnboardingModal({
                     type="button"
                     disabled={busy === "mock"}
                     onClick={() => void handleOpenMockExam()}
-                    className="flex items-center gap-1.5 rounded-lg px-4 py-2 text-[12.5px] font-semibold text-white"
-                    style={{ background: "var(--accent-primary)" }}
+                    className="btn-primary flex items-center gap-1.5 rounded-lg px-4 py-2 text-[12.5px] font-semibold"
                   >
                     <ExternalLink size={13.5} />
                     <span>一键打开模拟考场演练窗 ↗</span>
@@ -554,8 +555,7 @@ export function OnboardingModal({
               <button
                 type="button"
                 onClick={() => setStep((s) => (s === 1 ? 2 : 3))}
-                className="rounded-lg px-4 py-1.5 text-[12.5px] font-semibold text-white"
-                style={{ background: "var(--accent-primary)" }}
+                className="btn-primary rounded-lg px-4 py-1.5 text-[12.5px] font-semibold"
               >
                 下一步
               </button>
@@ -563,8 +563,7 @@ export function OnboardingModal({
               <button
                 type="button"
                 onClick={() => onClose(true)}
-                className="rounded-lg px-4 py-1.5 text-[12.5px] font-semibold text-white"
-                style={{ background: "var(--semantic-success)" }}
+                className="btn-success-solid rounded-lg px-4 py-1.5 text-[12.5px] font-semibold"
               >
                 完成并进入工作台
               </button>
