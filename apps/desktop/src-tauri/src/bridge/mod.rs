@@ -327,6 +327,7 @@ pub struct BridgeService {
     auto_sync: AtomicBool,
     forward_hud: AtomicBool,
     nonce_slot: Mutex<PairNonceSlot>,
+    active_install_dir: Mutex<Option<PathBuf>>,
     event_tx: broadcast::Sender<BridgeSseBroadcast>,
     sse_clients: Mutex<HashMap<String, Vec<watch::Sender<bool>>>>,
 }
@@ -379,9 +380,26 @@ impl BridgeService {
                 expires_at,
                 consumed: false,
             }),
+            active_install_dir: Mutex::new(None),
             event_tx,
             sse_clients: Mutex::new(HashMap::new()),
         }
+    }
+
+    pub fn current_install_dir(&self) -> PathBuf {
+        if let Some(dir) = self.active_install_dir.lock().unwrap().clone() {
+            return dir;
+        }
+        for cand in browsers::extension_dir_candidates(&self.app_data_dir) {
+            if browsers::validate_extension_dir_structure(&cand).is_ok() {
+                return cand;
+            }
+        }
+        browsers::stable_extension_dir(&self.app_data_dir)
+    }
+
+    pub fn set_active_install_dir(&self, dir: PathBuf) {
+        *self.active_install_dir.lock().unwrap() = Some(dir);
     }
 
     fn gen_nonce() -> String {
@@ -435,7 +453,7 @@ impl BridgeService {
         slot.nonce = next.clone();
         slot.expires_at = Utc::now().timestamp_millis() + 15 * 60 * 1000;
         slot.consumed = false;
-        let ext_dir = browsers::stable_extension_dir(&self.app_data_dir);
+        let ext_dir = self.current_install_dir();
         let _ = browsers::write_ephemeral_pair_file(&ext_dir, &next, self.port);
         next
     }
@@ -745,7 +763,8 @@ impl BridgeService {
             banks_version: get_banks_version(db),
             online_count,
             paired_clients: clients,
-            install_dir: browsers::stable_extension_dir(&self.app_data_dir)
+            install_dir: self
+                .current_install_dir()
                 .to_string_lossy()
                 .into_owned(),
             active_pair_nonce: self.active_pair_nonce(),

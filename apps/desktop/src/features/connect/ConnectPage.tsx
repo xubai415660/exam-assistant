@@ -1,9 +1,11 @@
+import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
   AlertTriangle,
   ArrowLeftRight,
   Check,
   Chrome,
   Copy,
+  Download,
   ExternalLink,
   FolderOpen,
   KeyRound,
@@ -66,11 +68,15 @@ export function ConnectPage({
   const [confirmOfflineOpen, setConfirmOfflineOpen] = useState(false);
   const [copiedNonce, setCopiedNonce] = useState(false);
   const toastTimerRef = useRef<number | null>(null);
+  const nonceTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
+      }
+      if (nonceTimerRef.current !== null) {
+        window.clearTimeout(nonceTimerRef.current);
       }
     };
   }, []);
@@ -210,7 +216,11 @@ export function ConnectPage({
       const nonce = await ipc.issueBridgePairNonce(true);
       await onRefreshBridge();
       setCopiedNonce(true);
-      setTimeout(() => setCopiedNonce(false), 2000);
+      if (nonceTimerRef.current !== null) window.clearTimeout(nonceTimerRef.current);
+      nonceTimerRef.current = window.setTimeout(() => {
+        nonceTimerRef.current = null;
+        setCopiedNonce(false);
+      }, 2000);
       showToast("ok", `已签发一次性配对码并复制到剪贴板：${nonce.slice(0, 8)}…`);
     } catch (err) {
       showToast("err", String(err));
@@ -221,9 +231,33 @@ export function ConnectPage({
     if (!isTauriRuntime()) return;
     try {
       const dir = await ipc.openExtensionInstallDir();
-      showToast("ok", `已打开并复制插件目录：${dir}`);
+      showToast("ok", `已在文件管理器定位并复制路径：${dir}`);
     } catch (err) {
       showToast("warn", String(err));
+    }
+  };
+
+  const handleExportExtension = async (format: "crx" | "zip") => {
+    if (!isTauriRuntime()) return;
+    setBusyAction(`export:${format}`);
+    try {
+      const picked = await saveDialog({
+        title: format === "crx" ? "导出 CRX3 插件包（.crx）" : "导出浏览器扩展压缩包（.zip）",
+        defaultPath: `Lucid-chrome-extension.${format}`,
+        filters: [
+          {
+            name: format === "crx" ? "Chrome 扩展安装包 (.crx)" : "ZIP 压缩包 (.zip)",
+            extensions: [format]
+          }
+        ]
+      });
+      if (!picked || typeof picked !== "string") return;
+      const res = await ipc.exportExtensionPackage(format, picked);
+      showToast("ok", res.note);
+    } catch (err) {
+      showToast("err", `导出 .${format} 失败：${String(err)}`);
+    } finally {
+      setBusyAction("");
     }
   };
 
@@ -532,7 +566,35 @@ export function ConnectPage({
                 }}
               >
                 <FolderOpen size={12.5} />
-                <span>打开插件目录</span>
+                <span>定位插件目录</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={busyAction.startsWith("export:")}
+                onClick={() => void handleExportExtension("crx")}
+                className="flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12px] font-medium disabled:opacity-50"
+                style={{
+                  background: "var(--bg-surface)",
+                  borderColor: "var(--border-strong)"
+                }}
+              >
+                <Download size={12.5} />
+                <span>{busyAction === "export:crx" ? "导出中…" : "导出 .crx"}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={busyAction.startsWith("export:")}
+                onClick={() => void handleExportExtension("zip")}
+                className="flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12px] font-medium disabled:opacity-50"
+                style={{
+                  background: "var(--bg-surface)",
+                  borderColor: "var(--border-strong)"
+                }}
+              >
+                <Download size={12.5} />
+                <span>{busyAction === "export:zip" ? "导出中…" : "导出 .zip"}</span>
               </button>
             </div>
           </div>

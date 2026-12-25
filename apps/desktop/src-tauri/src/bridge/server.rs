@@ -1685,9 +1685,7 @@ async fn handle_install_guide(State(state): State<BridgeAppState>, headers: Head
         return e.into_response();
     }
     let install_dir = state.with_bridge(|b| {
-        crate::bridge::browsers::stable_extension_dir(&b.app_data_dir)
-            .to_string_lossy()
-            .into_owned()
+        b.current_install_dir().to_string_lossy().into_owned()
     });
     let escaped_dir = install_dir
         .replace('&', "&amp;")
@@ -1732,21 +1730,22 @@ async fn handle_install_guide(State(state): State<BridgeAppState>, headers: Head
 </head>
 <body>
   <div class="card">
-    <h1>知微 · Lucid 浏览器插件离线安装（3 步完成）</h1>
-    <p class="sub">浏览器安全策略限制外部程序直接打开内部扩展页，请按以下 3 步加载已解压好的插件目录。加载完成后扩展将自动与桌面端完成握手与首次模型同步。</p>
+    <h1>知微 · Lucid 浏览器插件离线安装（2 步完成）</h1>
+    <p class="sub">浏览器安全策略限制外部直接写入扩展，只需把准备好的「文稿 → Lucid-Extension」文件夹拖入浏览器扩展页即可自动完成同步。</p>
     <div class="step">
-      <div class="step-title">第 1 步 · 打开浏览器扩展管理页并开启「开发者模式」</div>
+      <div class="step-title">第 1 步 · 打开浏览器扩展页并拨开「开发者模式」</div>
       <div>在当前浏览器新建标签页，地址栏输入 <code>chrome://extensions</code>（Edge 为 <code>edge://extensions</code>），打开右上角 <strong>开发者模式</strong>。</div>
     </div>
     <div class="step">
-      <div class="step-title">第 2 步 · 点击「加载已解压的扩展程序」并选择以下目录</div>
-      <div>目录路径已自动复制到剪贴板，系统文件管理器也已为你定位：</div>
+      <div class="step-title">第 2 步 · 直接拖入「文稿 → Lucid-Extension」松手即装</div>
+      <div><strong>一拖即装（推荐）：</strong>在访达/资源管理器打开「文稿」，将 <code>Lucid-Extension</code> 文件夹本体（或桌面端导出的 <code>.crx</code> 文件）直接拖入第 1 步的扩展页空白处松手即可。</div>
+      <div style="margin-top:6px;"><strong>手动选择兜底：</strong>也可点击左上角 <strong>「加载未打包的扩展程序」</strong>（Edge 为 <strong>「加载解压缩的扩展」</strong>），在「文稿」中选择 <code>Lucid-Extension</code>：</div>
       <div class="path-box" id="dirPath">{escaped_dir}</div>
       <button type="button" onclick="navigator.clipboard.writeText(document.getElementById('dirPath').textContent).then(()=>this.textContent='已复制路径 ✓')">复制插件目录路径</button>
     </div>
     <div class="step">
-      <div class="step-title">第 3 步 · 自动握手与配置同步</div>
-      <div>加载完成后无需手动填写 API Key，扩展将自动连接 <code>127.0.0.1</code> 与知微桌面端完成首次配置同步，桌面端引导窗会自动亮起绿色对勾。</div>
+      <div class="step-title">完成 · 自动同步桌面模型与题库</div>
+      <div>装好后无需手动填写 API Key，插件会自动连接知微桌面端完成首次配置与题库同步。</div>
     </div>
   </div>
 </body>

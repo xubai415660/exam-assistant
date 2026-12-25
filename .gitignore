@@ -22,4 +22,7 @@ releases/*.msi
 releases/*.idsig
 releases/Lucid-*.apk
 releases/Lucid-*.zip
+releases/Lucid-*.crx
 releases/chrome-extension-v*.zip
+releases/chrome-extension-v*.crx
+releases/*.crx

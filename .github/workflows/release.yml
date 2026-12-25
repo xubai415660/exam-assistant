@@ -136,6 +136,15 @@ jobs:
         run: |
           mkdir -p dist-release
           pnpm --filter @lucid/desktop tauri build --target aarch64-apple-darwin --bundles dmg
+          # 强门禁：校验单一 chrome-extension.zip 内嵌且保留完整子目录（BUG-012）
+          APP_RES="apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/知微 · Lucid.app/Contents/Resources/resources"
+          test -f "$APP_RES/chrome-extension.zip"
+          ZIP_RES_LIST=$(unzip -l "$APP_RES/chrome-extension.zip")
+          printf '%s\n' "$ZIP_RES_LIST" | grep -q "icons/icon16.png"
+          printf '%s\n' "$ZIP_RES_LIST" | grep -q "question-bank/index.html"
+          printf '%s\n' "$ZIP_RES_LIST" | grep -q "question-bank/vendor/read-excel-file.js"
+          test -f "$APP_RES/extension-packages/lucid-extension.crx"
+          test -f "$APP_RES/extension-packages/lucid-extension.zip"
           ARM_DMG=$(find apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg -maxdepth 1 -name "*.dmg" | head -n 1)
           test -n "$ARM_DMG"
           cp -f "$ARM_DMG" "dist-release/Lucid-${{ needs.meta.outputs.version }}-macos-arm64.dmg"
@@ -178,6 +187,8 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm test:all
           pnpm sync:assets
+          if (-not (Test-Path "apps/desktop/src-tauri/resources/chrome-extension.zip")) { throw "缺少 chrome-extension.zip" }
+          if (-not (Test-Path "apps/desktop/src-tauri/resources/extension-packages/lucid-extension.crx")) { throw "缺少 lucid-extension.crx" }
           pnpm check:desktop
           cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
           cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
@@ -219,13 +230,18 @@ jobs:
           pnpm test:all
           mkdir -p dist-release
           EXT_ZIP="dist-release/Lucid-${{ needs.meta.outputs.version }}-chrome-extension.zip"
-          node scripts/pack-extension.mjs --output "$EXT_ZIP"
-          unzip -l "$EXT_ZIP" | grep -q "manifest.json"
-          unzip -l "$EXT_ZIP" | grep -q "desktop-bridge.js"
-          if unzip -l "$EXT_ZIP" | grep -E "(\.DS_Store|__MACOSX)"; then
+          EXT_CRX="dist-release/Lucid-${{ needs.meta.outputs.version }}-chrome-extension.crx"
+          node scripts/pack-extension.mjs --output "$EXT_ZIP" --crx-output "$EXT_CRX"
+          ZIP_LIST=$(unzip -l "$EXT_ZIP")
+          printf '%s\n' "$ZIP_LIST" | grep -q "manifest.json"
+          printf '%s\n' "$ZIP_LIST" | grep -q "icons/icon16.png"
+          printf '%s\n' "$ZIP_LIST" | grep -q "question-bank/index.html"
+          printf '%s\n' "$ZIP_LIST" | grep -q "desktop-bridge.js"
+          if printf '%s\n' "$ZIP_LIST" | grep -qE "(\.DS_Store|__MACOSX)"; then
             echo "ERROR: ZIP 包含隐藏垃圾文件"
             exit 1
           fi
+          test -s "$EXT_CRX"
       - name: 准备稳定版 v2.5 APK 与新版液态玻璃预览 APK
         shell: bash
         run: |
