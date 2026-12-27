@@ -5,6 +5,7 @@ export const BRIDGE_DEFAULT_PORT = 18766;
 export const RECEIVER_DEFAULT_PORT = 18765;
 
 export const BRIDGE_TOKEN_HEADER = "X-Lucid-Bridge-Token";
+export const BRIDGE_EXTENSION_ORIGIN_HEADER = "X-Lucid-Extension-Origin";
 export const RECEIVER_TOKEN_HEADER = "X-Token";
 
 // ========== 18766：浏览器插件桥接与配置同步协议 ==========
@@ -14,6 +15,24 @@ export type BridgeSyncMode = "desktop_proxy" | "full_offline";
 
 /** 识题策略模式：仅题库（零模型消耗） / 混合（题库优先未命中回退模型） / 纯大模型 */
 export type SolveMode = "bank_only" | "hybrid" | "model_only";
+
+/** 桌面端视角下的插件四维语义在线态（不再把 MV3 正常休眠误报为断连） */
+export type BridgeConnectionState =
+  | "online"
+  | "standby"
+  | "revoked"
+  | "unpaired"
+  | "port_conflict";
+
+export interface BridgeSolveModeRequest {
+  solveMode: SolveMode;
+}
+
+export interface BridgeSolveModeResponse {
+  ok: boolean;
+  solveMode: SolveMode;
+  configVersion: number;
+}
 
 export interface BridgeHealthResponse {
   ok: boolean;
@@ -63,6 +82,7 @@ export interface BridgeConfigSnapshot {
   banksVersion?: number;
   syncMode: BridgeSyncMode;
   solveMode: SolveMode;
+  solveModeUpdatedAt?: number;
   primary: BridgeModelRoute;
   backupEnabled: boolean;
   backup?: BridgeModelRoute;

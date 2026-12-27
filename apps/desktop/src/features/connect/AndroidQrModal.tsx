@@ -9,7 +9,7 @@ import {
   Wifi,
   X
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ipc,
   isTauriRuntime,
@@ -39,6 +39,15 @@ export function AndroidQrModal({
   const [copied, setCopied] = useState(false);
   const [testBusy, setTestBusy] = useState(false);
   const [testNote, setTestNote] = useState("");
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   if (!open) return null;
 
@@ -51,15 +60,23 @@ export function AndroidQrModal({
 
   const handleCopyJson = async () => {
     if (!receiver?.pairJson) return;
+    const markCopied = () => {
+      setCopied(true);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopied(false);
+      }, 1800);
+    };
     try {
       await navigator.clipboard.writeText(receiver.pairJson);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
+      markCopied();
     } catch {
       if (isTauriRuntime()) {
         await ipc.copyReceiverPairJson().catch(() => {});
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1800);
+        markCopied();
       }
     }
   };

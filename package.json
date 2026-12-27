@@ -1,6 +1,6 @@
 {
   "name": "lucid-monorepo",
-  "version": "3.1.1",
+  "version": "3.2.0",
   "private": true,
   "scripts": {
     "test:core": "pnpm --filter @lucid/shared-core test",

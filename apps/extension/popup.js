@@ -246,7 +246,21 @@ document.querySelectorAll("#solveModeGroup .strategy-btn").forEach((btn) => {
     currentSolveMode = next;
     renderSolveModeControls();
     await chrome.storage.local.set({ solveMode: next }).catch(() => {});
-    setStatus(`识题策略已切换为「${SOLVE_MODE_META[next].label}」。`, "ok");
+    // 若已与桌面端配对，同步回推至桌面端确保双端策略实时一致（BUG-021）
+    let syncedDesktop = false;
+    try {
+      const pushRes = await chrome.runtime.sendMessage({
+        action: "DESKTOP_BRIDGE_SET_SOLVE_MODE",
+        solveMode: next
+      });
+      syncedDesktop = Boolean(pushRes?.ok);
+    } catch (_) {}
+    setStatus(
+      syncedDesktop
+        ? `识题策略已切换为「${SOLVE_MODE_META[next].label}」并同步至桌面端。`
+        : `识题策略已切换为「${SOLVE_MODE_META[next].label}」。`,
+      "ok"
+    );
   });
 });
 
@@ -2318,6 +2332,52 @@ desktopPairSubmitBtn?.addEventListener("click", async () => {
   }
 });
 
+function isRestrictedPageUrl(url) {
+  if (!url || typeof url !== "string") return true;
+  const lower = url.trim().toLowerCase();
+  if (
+    lower.startsWith("chrome://") ||
+    lower.startsWith("edge://") ||
+    lower.startsWith("brave://") ||
+    lower.startsWith("vivaldi://") ||
+    lower.startsWith("opera://") ||
+    lower.startsWith("arc://") ||
+    lower.startsWith("about:") ||
+    lower.startsWith("chrome-extension://") ||
+    lower.startsWith("moz-extension://") ||
+    lower.startsWith("devtools://") ||
+    lower.startsWith("view-source:")
+  ) {
+    return true;
+  }
+  if (
+    lower.includes("://chromewebstore.google.com") ||
+    lower.includes("://chrome.google.com/webstore") ||
+    lower.includes("://microsoftedge.microsoft.com/addons")
+  ) {
+    return true;
+  }
+  return false;
+}
+
+async function checkActiveTabRestriction() {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tab && isRestrictedPageUrl(tab.url || "")) {
+      setStatus("当前页面受浏览器限制，无法注入识题脚本；请切回考题网页（不影响桌面连接）。", "info");
+    }
+  } catch (_) {}
+}
+
 void loadAllSettings().catch(() => setStatus("读取扩展设置失败，请重新打开。", "err"));
 void refreshLocalBankStats();
-void refreshDesktopBridgeStatus();
+void refreshDesktopBridgeStatus().then(async () => {
+  try {
+    const wake = await chrome.runtime.sendMessage({ action: "BRIDGE_WAKE_PING" });
+    if (wake?.state) renderDesktopBridgeStatus(wake.state);
+    if (wake?.ok && !wake?.alreadyOnline && !wake?.throttled) {
+      await Promise.all([loadAllSettings(), refreshLocalBankStats()]);
+    }
+  } catch (_) {}
+});
+void checkActiveTabRestriction();

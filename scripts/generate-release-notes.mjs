@@ -85,7 +85,7 @@ const badgeNote = prerelease
   ? "> **预发布说明（Pre-release）**：本版本已通过自动化门禁校验；Windows 与跨端完整手工验收仍在收口中。"
   : isFullMultiPlatform
     ? "> **发布说明**：本版本已由 GitHub Actions 完成 **macOS Apple Silicon / macOS Intel / Windows x64 / 浏览器扩展 / Android APK** 全平台构建与双端自动化门禁（JS/TS + Rust + Clippy 零警告）。macOS 端已实机验证启动与防录屏浮窗显隐；Windows 原生离线 OCR 待补齐（当前截屏识题自动走视觉大模型），Windows 真机与浏览器扩展完整手工复验仍在进行中。"
-    : "> **发布说明**：本版本已优先发布 **macOS Apple Silicon (`arm64`) 桌面端、浏览器扩展 ZIP 与稳定版 Android APK**（全量自动化门禁与 Clippy 零警告通过）；**macOS Intel、Windows x64 与 Android 预览 APK** 将由云端 GitHub Actions 自动构建并补齐至本 Release 页面。";
+    : "> **发布说明**：本版本已优先发布 **macOS Apple Silicon (`arm64`) 桌面端、浏览器扩展 CRX3 + ZIP 与稳定版 Android APK**（全量自动化门禁与 Clippy 零警告通过）；**macOS Intel、Windows x64 与 Android 预览 APK** 将由云端 GitHub Actions 自动构建并补齐至本 Release 页面。";
 
 const notes = `# 知微 · Lucid ${tag}
 
@@ -93,10 +93,10 @@ ${badgeNote}
 
 ## 核心更新（${tag}）
 
-- **彻底根治打包版扩展缺图标报错（\`BUG-012\`）**：将内置扩展改为单一 \`chrome-extension.zip\` 打包内嵌（纯 Node.js POSIX \`/\` 路径生成，macOS/Windows/Linux 全平台一致），杜绝 Tauri v2 子目录扁平化导致 \`icons/icon16.png\` 与 \`question-bank/\` 丢失；解压前自动清理旧扁平脏文件，解压后动态解析 \`manifest.json\` 执行全量文件完整性自检与 Zip Slip 安全防护。
-- **浏览器插件 2 步傻瓜式「一拖即装」（\`BUG-013\`）**：默认扩展目录迁至用户可见的 \`文稿 / Lucid-Extension\`（macOS TCC 拒绝文稿权限时自动无缝兜底至 \`~/Lucid-Extension\`），文件管理器外层高亮选中文件夹本体；新增一键直开 \`chrome://extensions\`（Edge 为 \`edge://extensions\`）与跨平台原生拖出卡片（按住弹窗「知微插件」卡片直接拖进浏览器扩展页空白处松手即装）。
-- **新增标准 CRX3 (\`.crx\`) + \`.zip\` 双格式导出与文案统一（\`BUG-014\`）**：支持发布页下载与客户端内一键导出标准 CRX3 \`.crx\`（可拖入开发者模式扩展页）及 \`.zip\` 压缩包；全仓按钮文案统一对齐 Chrome 真实按钮「加载未打包的扩展程序」（Edge 为「加载解压缩的扩展」）。
-- **主线程非阻塞与安全加固**：扩展解压、导出、AppleScript 唤起全部异步化（不卡主线程），AppleScript 强制协议白名单与 6 秒超时强杀回收，并发解压进程级加锁防竞态。
+- **修复 Chrome MV3 扩展连接桌面端 403 与配对失败（\`BUG-015\`）**：在严守 \`127.0.0.1:18766\` 四重防跨站安全防线（新增 \`Sec-Fetch-Site\` 与非扩展 \`Referer\` 拦截）的前提下，兼容 Chrome MV3 携带 \`host_permissions\` 时 \`GET\` 省略 \`Origin\` 的场景，引入 \`X-Lucid-Extension-Origin\` 扩展标识并透传真实错误原因。
+- **插件五态在线感知、双向模式真同步与重连补历史（\`BUG-019\` / \`BUG-021\`）**：告别 Chrome MV3 休眠被误报为「未连接/离线」，桌面端清晰区分「实时在线 / 休眠待机 / 已吊销 / 未配对 / 端口冲突」并独立拆分插件与手机状态点；两端切换识题模式均递增 \`configVersion\` 并新增 \`POST /bridge/solve-mode\`（严格枚举校验）实现毫秒级双向对齐，重连静默补齐休眠期间错过的历史记录，活跃页 25s–30s 节流自动唤醒 Service Worker。
+- **桌面三模式统一与自动监测防误触/语义去重（\`BUG-016\` / \`BUG-018\` / \`BUG-022\` / \`BUG-023\`）**：顶栏、工作台、浮窗与扩展统一共用 \`仅题库（0 Token） / 混合·题库优先 / 纯大模型\` 三模式（含未命中诊断与单次改用模型补答、在途任务快照保护）；自动监测新增统一全局物理像素坐标的自窗遮挡守卫（兼容跨屏混合 DPI）、OCR 非考题低信息量门禁与 20 槽 LRU 题干语义去重（绑定 \`banks_version\` 改题即失效）；全链路隔离「无题目可答 / 滚屏重识 / 异常」类结果，绝不覆写有效浮窗答案或污染扩展工具栏标题。
+- **阅读锁定防跳动、浮窗直控自动开关与窄屏防裁切（\`BUG-017\` / \`BUG-020\`）**：浮窗、工作台与历史页翻看旧题时自动锁定当前位置并浮现 \`+N 条新结果 · 查看最新\`（防 200 条越界、防收藏/删除误触）；浮窗顶栏升级为可直控自动监测开关（未划区直拉框选、关闭仅中止自动任务不误杀手动框选、冷启动安全复位）并支持紧凑/展开双态；「多端协同」适配 \`< 1160px\` 单列堆叠彻底消除右卡裁切。
 
 ## 平台安装说明
 

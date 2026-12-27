@@ -34,9 +34,11 @@ import {
   type ActiveRouteConfig,
   type BankSummary,
   type ProviderItem,
+  type SolveMode,
   type SolveRecordDetail,
   type SolveRecordSummary,
   type SystemDiagnostics,
+  type WatchNoticeEvent,
   type WatchStateSnapshot
 } from "../../lib/ipc";
 import { AddToBankModal } from "../history/AddToBankModal";
@@ -60,6 +62,40 @@ function formatRelTime(ts: number): string {
   return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
+export function isDiagnosticRecord(
+  source?: string | null,
+  answer?: string | null,
+  reason?: string | null
+): boolean {
+  if (source === "error" || source === "miss" || source === "invalid") return true;
+  const ans = (answer || "").trim();
+  if (!ans) return true;
+  const compactChoice = ans.toUpperCase().replace(/[\s,，、]/g, "");
+  if (/^[A-F]{1,6}$/.test(compactChoice) || ["正确", "错误", "对", "错"].includes(ans)) {
+    return false;
+  }
+  const markers = [
+    "滚屏重识",
+    "题目不完整或被遮挡",
+    "题目不完整",
+    "无题目可答",
+    "未发现考题",
+    "未包含考题",
+    "未识别出有效答案",
+    "无法作答",
+    "无法识别",
+    "非考题",
+    "截图为手机桌面",
+    "无有效考题"
+  ];
+  if (markers.some((m) => ans.includes(m))) return true;
+  const rsn = (reason || "").trim();
+  if ((ans === "无" || ans === "无答案") && (!rsn || markers.some((m) => rsn.includes(m)))) {
+    return true;
+  }
+  return false;
+}
+
 export function sourceBadgeStyle(source: string, usedBackup: boolean) {
   if (source === "bank") {
     return {
@@ -75,6 +111,22 @@ export function sourceBadgeStyle(source: string, usedBackup: boolean) {
       label: "题库 + 模型混合",
       bg: "var(--semantic-cache-soft)",
       color: "var(--semantic-cache)"
+    };
+  }
+  if (source === "miss") {
+    return {
+      short: "未命中",
+      label: "仅题库未命中 · 0 Token",
+      bg: "var(--semantic-warning-soft)",
+      color: "var(--semantic-warning)"
+    };
+  }
+  if (source === "invalid") {
+    return {
+      short: "无考题",
+      label: "未检测到有效考题",
+      bg: "var(--bg-surface-elevated)",
+      color: "var(--text-secondary)"
     };
   }
   if (source === "error") {
@@ -102,15 +154,57 @@ export function sourceBadgeStyle(source: string, usedBackup: boolean) {
 }
 
 export interface SolveErrorDiagnosis {
-  kind: "no_model" | "auth" | "permission" | "network" | "other";
+  kind: "bank_miss" | "non_question" | "no_model" | "auth" | "permission" | "network" | "other";
   title: string;
   summary: string;
   steps: string[];
 }
 
-export function diagnoseSolveError(reason?: string | null, answer?: string | null): SolveErrorDiagnosis {
+export function diagnoseSolveError(
+  reason?: string | null,
+  answer?: string | null,
+  source?: string | null
+): SolveErrorDiagnosis {
   const raw = `${reason || ""} ${answer || ""}`.trim();
   const lower = raw.toLowerCase();
+
+  if (source === "miss" || raw.includes("仅题库模式")) {
+    return {
+      kind: "bank_miss",
+      title: "仅题库模式未命中（0 Token）",
+      summary: reason?.trim() || "本地启用题库中未找到严格匹配的题目，已按策略拦截外部模型调用。",
+      steps: [
+        "点击下方「本次改用模型补答」可单次交由视觉模型作答（不改变全局仅题库策略）。",
+        "如需日常优先题库、未命中自动兜底模型，可一键切回「混合·题库优先」模式。"
+      ]
+    };
+  }
+
+  if (
+    source === "invalid" ||
+    raw.includes("无题目可答") ||
+    raw.includes("未发现考题") ||
+    raw.includes("未包含考题") ||
+    raw.includes("滚屏重识") ||
+    raw.includes("题目不完整") ||
+    raw.includes("手机桌面") ||
+    raw.includes("无法作答")
+  ) {
+    return {
+      kind: "non_question",
+      title: raw.includes("不完整") || raw.includes("滚屏")
+        ? "题目不完整或被遮挡"
+        : "截图未包含有效考题",
+      summary:
+        reason?.trim() ||
+        answer?.trim() ||
+        "当前抓取区域可能是空白页面、遮挡窗口或残缺选项，已隔离为诊断提示，不污染有效答题记录。",
+      steps: [
+        "请确认监控区完整覆盖题干与选项，且未被客户端窗口或其他桌面应用遮挡。",
+        "滚动页面使完整题目露出后，可重新划定监控区或点击「重新识题」。"
+      ]
+    };
+  }
 
   if (
     lower.includes("api key") ||
@@ -185,9 +279,13 @@ export function WorkspacePage({
   providers,
   activeRoute,
   watchState,
+  solveMode = "hybrid",
+  watchNotice = null,
+  extConnectionState = "unpaired",
   recentRecords,
   totalHistoryCount,
   liveSolve,
+  onSwitchSolveMode,
   onTriggerCrop,
   onTriggerQuickSolve,
   onTriggerSampleSolve,
@@ -204,9 +302,13 @@ export function WorkspacePage({
   providers: ProviderItem[];
   activeRoute: ActiveRouteConfig | null;
   watchState: WatchStateSnapshot | null;
+  solveMode?: SolveMode;
+  watchNotice?: WatchNoticeEvent | null;
+  extConnectionState?: string;
   recentRecords: SolveRecordSummary[];
   totalHistoryCount: number;
   liveSolve: LiveSolveViewState | null;
+  onSwitchSolveMode?: (mode: SolveMode) => Promise<void>;
   onTriggerCrop: (purpose: "solve" | "watch_region", forceModel?: boolean) => Promise<void>;
   onTriggerQuickSolve: (forceModel?: boolean) => Promise<void>;
   onTriggerSampleSolve: (forceModel?: boolean) => Promise<void>;
@@ -219,13 +321,18 @@ export function WorkspacePage({
   onRecordsChanged: () => Promise<void>;
 }) {
   const hasValidRecord = useMemo(
-    () => recentRecords.some((r) => r.resultSource !== "error"),
+    () =>
+      recentRecords.some(
+        (r) => !isDiagnosticRecord(r.resultSource, r.answer, r.reason)
+      ),
     [recentRecords]
   );
   const [viewMode, setViewMode] = useState<"guide" | "focus">(
     liveSolve || hasValidRecord ? "focus" : "guide"
   );
   const [selectedId, setSelectedId] = useState<string>("");
+  const [autoFollowLatest, setAutoFollowLatest] = useState<boolean>(true);
+  const [unreadNewCount, setUnreadNewCount] = useState<number>(0);
   const [detail, setDetail] = useState<SolveRecordDetail | null>(null);
   const [detailTab, setDetailTab] = useState<"explain" | "ocr" | "image">("explain");
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -236,7 +343,22 @@ export function WorkspacePage({
 
   const prevHeadIdRef = useRef<string>(recentRecords[0]?.id || "");
   const hydratedRef = useRef<boolean>(recentRecords.length > 0);
+  const autoFollowRef = useRef<boolean>(true);
+  const historyListRef = useRef<HTMLDivElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const isMac = diag?.os === "macos";
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    autoFollowRef.current = autoFollowLatest;
+  }, [autoFollowLatest]);
 
   const activePrimaryProvider = useMemo(
     () => providers.find((p) => p.id === activeRoute?.primary.providerId) ?? null,
@@ -250,9 +372,9 @@ export function WorkspacePage({
   const solverReady = modelReady || enabledQuestionsCount > 0;
   const allReady = hudProtected && screenGranted && solverReady;
 
-  // 新任务开始或新记录到达时自动进入聚焦态
+  // 新任务开始时，仅在自动跟随模式下自动切到聚焦态（阅读锁定时不打断旧题复盘，BUG-017）
   useEffect(() => {
-    if (liveSolve) {
+    if (liveSolve && autoFollowRef.current) {
       setViewMode("focus");
     }
   }, [liveSolve]);
@@ -264,7 +386,7 @@ export function WorkspacePage({
         hydratedRef.current = true;
         prevHeadIdRef.current = headId;
         setSelectedId(headId);
-        // 冷启动首次水合：若仅有旧失败记录，继续停留在引导 Hero 避免直接弹出报错卡
+        // 冷启动首次水合：若仅有旧失败/无效记录，继续停留在引导 Hero 避免直接弹出报错卡
         if (hasValidRecord) {
           setViewMode("focus");
         }
@@ -272,22 +394,47 @@ export function WorkspacePage({
       return;
     }
     if (headId && headId !== prevHeadIdRef.current) {
-      setSelectedId(headId);
-      setViewMode("focus");
+      if (autoFollowRef.current) {
+        setSelectedId(headId);
+        setViewMode("focus");
+        setUnreadNewCount(0);
+      } else {
+        // 阅读锁定态：保持用户当前正在看的旧题不动，仅累加新结果胶囊计数（BUG-017 / AC-M11-04）
+        const prevIdx = recentRecords.findIndex((r) => r.id === prevHeadIdRef.current);
+        const added = prevIdx > 0 ? prevIdx : 1;
+        setUnreadNewCount((c) => c + added);
+      }
     }
     prevHeadIdRef.current = headId;
   }, [recentRecords, hasValidRecord]);
 
-  // 默认跟踪最新一条识题记录
+  const jumpToLatestRecord = () => {
+    const headId = recentRecords[0]?.id || "";
+    setAutoFollowLatest(true);
+    setUnreadNewCount(0);
+    if (headId) {
+      setSelectedId(headId);
+      setViewMode("focus");
+    }
+    if (historyListRef.current) {
+      historyListRef.current.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
+
+  // 默认跟踪最新一条识题记录；若锁定记录被删除或滑出窗口，回落到最新条并同步清除旧未读提示
   useEffect(() => {
     if (recentRecords.length === 0) {
       setSelectedId("");
       setDetail(null);
+      setAutoFollowLatest(true);
+      setUnreadNewCount(0);
       return;
     }
     const stillExists = recentRecords.some((r) => r.id === selectedId);
     if (!stillExists) {
       setSelectedId(recentRecords[0].id);
+      setAutoFollowLatest(true);
+      setUnreadNewCount(0);
     }
   }, [recentRecords, selectedId]);
 
@@ -320,14 +467,20 @@ export function WorkspacePage({
 
   const handleCopyAnswer = async () => {
     const text = detail?.answer || "";
-    if (!text || detail?.resultSource === "error") return;
+    if (!text || isDiagnosticRecord(detail?.resultSource, detail?.answer, detail?.reason)) return;
     await navigator.clipboard.writeText(text);
     setCopied(true);
-    setTimeout(() => setCopied(false), 1100);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopied(false);
+    }, 1100);
   };
 
   const handleToggleReview = async (field: "isFavorite" | "isWrong") => {
-    if (!detail || detail.resultSource === "error" || !isTauriRuntime()) return;
+    if (!detail || isDiagnosticRecord(detail.resultSource, detail.answer, detail.reason) || !isTauriRuntime()) return;
     try {
       await ipc.updateHistoryReview(detail.id, {
         [field]: !detail[field]
@@ -340,10 +493,19 @@ export function WorkspacePage({
     }
   };
 
-  const handleRetryCurrent = async () => {
+  const handleRetryCurrent = async (forceModelOverride?: boolean) => {
     if (!detail || !isTauriRuntime()) return;
     try {
-      await ipc.retrySolve(detail.id, { forceModel: detail.resultSource !== "error" });
+      const useModel =
+        forceModelOverride !== undefined
+          ? forceModelOverride
+          : detail.resultSource === "miss" || detail.resultSource !== "error";
+      await ipc.retrySolve(detail.id, {
+        forceModel: useModel,
+        solveModeOverride: useModel ? "model_only" : undefined
+      });
+      setAutoFollowLatest(true);
+      setUnreadNewCount(0);
     } catch (err) {
       setBanner({ tone: "err", text: String(err) });
     }
@@ -364,8 +526,12 @@ export function WorkspacePage({
   };
 
   const badge = detail ? sourceBadgeStyle(detail.resultSource, detail.usedBackup) : null;
-  const isErrorDetail = detail?.resultSource === "error";
-  const errorDiagnosis = isErrorDetail ? diagnoseSolveError(detail?.reason, detail?.answer) : null;
+  const isErrorDetail = detail
+    ? isDiagnosticRecord(detail.resultSource, detail.answer, detail.reason)
+    : false;
+  const errorDiagnosis = isErrorDetail
+    ? diagnoseSolveError(detail?.reason, detail?.answer, detail?.resultSource)
+    : null;
   const multiTokens =
     detail && !isErrorDetail && detail.layout === "multi"
       ? detail.answer.split(/\s{2,}/).filter(Boolean)
@@ -433,6 +599,128 @@ export function WorkspacePage({
           </div>
         </div>
       </div>
+
+      {/* M11 Phase 3 首页轻量控制与状态条：就绪模式 → 自动监测/监控区 → 插件同步状态 */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2 text-[12px]"
+        style={{
+          background: "var(--bg-surface)",
+          borderColor: "var(--border-subtle)"
+        }}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          {watchState?.hasRegion ? (
+            <button
+              type="button"
+              onClick={() => void onToggleWatch()}
+              className="flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11.5px] font-semibold transition-colors"
+              style={{
+                background: watchState.enabled
+                  ? "var(--semantic-success-soft)"
+                  : "var(--bg-surface-elevated)",
+                borderColor: watchState.enabled
+                  ? "var(--semantic-success)"
+                  : "var(--border-strong)",
+                color: watchState.enabled ? "var(--semantic-success)" : "var(--text-secondary)"
+              }}
+            >
+              <Radio size={11} className={watchState.enabled ? "animate-pulse" : ""} />
+              <span>{watchState.enabled ? "自动监测:开" : "自动监测:关"}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void onTriggerCrop("watch_region", false)}
+              className="flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium"
+              style={{
+                background: "var(--semantic-warning-soft)",
+                color: "var(--semantic-warning)"
+              }}
+            >
+              <Crosshair size={11} />
+              <span>划定监控区以开启自动监测</span>
+            </button>
+          )}
+
+          {watchState?.region && (
+            <span className="font-mono-num text-[11px]" style={{ color: "var(--text-muted)" }}>
+              监控区 {Math.round(watchState.region.logicalRect.width)}×
+              {Math.round(watchState.region.logicalRect.height)}
+              <button
+                type="button"
+                onClick={() => void onTriggerCrop("watch_region", false)}
+                className="ml-1.5 underline decoration-dotted hover:opacity-80"
+                style={{ color: "var(--accent-primary)" }}
+              >
+                重划
+              </button>
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
+          <span style={{ color: "var(--text-muted)" }}>
+            当前策略：
+            <strong style={{ color: "var(--text-primary)" }}>
+              {solveMode === "bank_only"
+                ? "仅题库（0 Token）"
+                : solveMode === "model_only"
+                  ? "纯大模型"
+                  : "混合·题库优先"}
+            </strong>
+          </span>
+          <span style={{ color: "var(--border-strong)" }}>|</span>
+          <button
+            type="button"
+            onClick={() => onNavigate("connect")}
+            className="flex items-center gap-1 hover:opacity-80"
+            style={{
+              color:
+                extConnectionState === "online"
+                  ? "var(--semantic-success)"
+                  : extConnectionState === "standby"
+                    ? "var(--accent-primary)"
+                    : "var(--text-muted)"
+            }}
+          >
+            <span>
+              插件：
+              {extConnectionState === "online"
+                ? "实时在线"
+                : extConnectionState === "standby"
+                  ? "已配对·待机"
+                  : extConnectionState === "revoked"
+                    ? "已吊销"
+                    : "未配对"}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* 自动监测遮挡/非考题跳过轻提示 */}
+      {watchNotice && (
+        <div
+          className="flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-[12px]"
+          style={{
+            background: "var(--semantic-warning-soft)",
+            borderColor: "transparent",
+            color: "var(--semantic-warning)"
+          }}
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle size={13.5} className="shrink-0" />
+            <span>{watchNotice.message}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void onTriggerCrop("watch_region", false)}
+            className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-semibold"
+            style={{ background: "var(--bg-surface)", color: "var(--text-primary)" }}
+          >
+            重划监控区
+          </button>
+        </div>
+      )}
 
       {/* macOS 录屏权限横幅：文案与操作按钮同行 100% 匹配（修复 BUG-008） */}
       {isMac && diag && !diag.screenPermission.granted && (
@@ -787,11 +1075,34 @@ export function WorkspacePage({
           )}
         </div>
       ) : (
-        /* ==================== 态 B：聚焦识题双栏（60% / 40%） ==================== */
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-          {/* 左栏：当前焦点区（严格区分「流式输出 / 有效答案卡 / 诊断修复卡」） */}
+        /* ==================== 态 B：聚焦识题双栏（68% / 32%，M11 3.11 规范） ==================== */
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,17fr)_minmax(0,8fr)]">
+          {/* 左栏：当前焦点区（严格区分「流式输出 / 有效答案卡 / 诊断修复卡」，阅读锁定时不切走） */}
           <section className="codex-card flex min-h-[470px] flex-col gap-4 p-5">
-            {liveSolve ? (
+            {unreadNewCount > 0 && (
+              <div
+                className="flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-[12px]"
+                style={{
+                  background: "var(--accent-soft)",
+                  borderColor: "transparent",
+                  color: "var(--accent-primary)"
+                }}
+              >
+                <span>
+                  ↑ 有 <strong className="font-mono-num">{unreadNewCount}</strong> 条新识题结果到达（当前已锁定旧题阅读）
+                </span>
+                <button
+                  type="button"
+                  onClick={jumpToLatestRecord}
+                  className="rounded-md px-2.5 py-0.5 text-[11.5px] font-semibold"
+                  style={{ background: "var(--bg-surface)", color: "var(--text-primary)" }}
+                >
+                  查看最新
+                </button>
+              </div>
+            )}
+
+            {liveSolve && autoFollowLatest ? (
               <div className="flex flex-1 flex-col gap-3">
                 <div className="flex items-center justify-between gap-2">
                   <span
@@ -909,6 +1220,47 @@ export function WorkspacePage({
                       </ul>
 
                       <div className="flex flex-wrap items-center gap-2 pt-2">
+                        {errorDiagnosis.kind === "bank_miss" && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void handleRetryCurrent(true)}
+                              className="btn-primary flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12px] font-semibold"
+                            >
+                              <Sparkles size={13} />
+                              <span>本次改用模型补答</span>
+                            </button>
+                            {onSwitchSolveMode && (
+                              <button
+                                type="button"
+                                onClick={() => void onSwitchSolveMode("hybrid")}
+                                className="btn-secondary flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-medium"
+                              >
+                                <span>切回混合模式</span>
+                              </button>
+                            )}
+                            {enabledBanksCount === 0 && (
+                              <button
+                                type="button"
+                                onClick={() => onNavigate("banks")}
+                                className="btn-secondary flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-medium"
+                              >
+                                <BookOpen size={13} />
+                                <span>去启用题库</span>
+                              </button>
+                            )}
+                          </>
+                        )}
+                        {errorDiagnosis.kind === "non_question" && (
+                          <button
+                            type="button"
+                            onClick={() => void onTriggerCrop("watch_region", false)}
+                            className="btn-primary flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12px] font-semibold"
+                          >
+                            <Crosshair size={13} />
+                            <span>重新划定监控区</span>
+                          </button>
+                        )}
                         {(errorDiagnosis.kind === "no_model" || errorDiagnosis.kind === "auth" || errorDiagnosis.kind === "other") && (
                           <button
                             type="button"
@@ -950,14 +1302,16 @@ export function WorkspacePage({
                             <span>配置备线模型容灾</span>
                           </button>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => void handleRetryCurrent()}
-                          className="btn-secondary flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-medium"
-                        >
-                          <RotateCcw size={12.5} />
-                          <span>重新识题</span>
-                        </button>
+                        {errorDiagnosis.kind !== "bank_miss" && (
+                          <button
+                            type="button"
+                            onClick={() => void handleRetryCurrent()}
+                            className="btn-secondary flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-medium"
+                          >
+                            <RotateCcw size={12.5} />
+                            <span>重新识题</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1349,21 +1703,55 @@ export function WorkspacePage({
                 </button>
               </div>
 
-              <div className="flex max-h-[320px] flex-col gap-1.5 overflow-y-auto pr-0.5">
+              {unreadNewCount > 0 && (
+                <button
+                  type="button"
+                  onClick={jumpToLatestRecord}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px] font-semibold"
+                  style={{
+                    background: "var(--accent-soft)",
+                    color: "var(--accent-primary)"
+                  }}
+                >
+                  <span>↑ 有 {unreadNewCount} 条新结果 · 查看最新</span>
+                </button>
+              )}
+
+              <div
+                ref={historyListRef}
+                onScroll={(e) => {
+                  const top = e.currentTarget.scrollTop;
+                  if (top > 40 && autoFollowLatest) {
+                    setAutoFollowLatest(false);
+                  } else if (top <= 8 && selectedId === recentRecords[0]?.id && !autoFollowLatest) {
+                    setAutoFollowLatest(true);
+                    setUnreadNewCount(0);
+                  }
+                }}
+                className="flex max-h-[320px] flex-col gap-1.5 overflow-y-auto pr-0.5"
+              >
                 {recentRecords.length === 0 ? (
                   <div className="py-10 text-center text-[12px]" style={{ color: "var(--text-muted)" }}>
                     完成首次识题后将在此实时滚动展示
                   </div>
                 ) : (
-                  recentRecords.slice(0, 10).map((item) => {
+                  recentRecords.slice(0, 10).map((item, idx) => {
                     const active = item.id === selectedId;
-                    const isErr = item.resultSource === "error";
+                    const isDiag = isDiagnosticRecord(item.resultSource, item.answer, item.reason);
                     const b = sourceBadgeStyle(item.resultSource, item.usedBackup);
                     return (
                       <button
                         key={item.id}
                         type="button"
-                        onClick={() => setSelectedId(item.id)}
+                        onClick={() => {
+                          setSelectedId(item.id);
+                          if (idx === 0) {
+                            setAutoFollowLatest(true);
+                            setUnreadNewCount(0);
+                          } else {
+                            setAutoFollowLatest(false);
+                          }
+                        }}
                         className="flex flex-col gap-1 rounded-lg border px-2.5 py-2 text-left transition-colors"
                         style={{
                           background: active ? "var(--sidebar-accent)" : "var(--bg-surface-elevated)",
@@ -1374,10 +1762,14 @@ export function WorkspacePage({
                           <span
                             className="truncate font-mono-num text-[12.5px] font-semibold"
                             style={{
-                              color: isErr ? "var(--semantic-danger)" : "var(--semantic-success)"
+                              color: isDiag
+                                ? item.resultSource === "error"
+                                  ? "var(--semantic-danger)"
+                                  : "var(--semantic-warning)"
+                                : "var(--semantic-success)"
                             }}
                           >
-                            {isErr ? "识题未完成" : item.answer || "—"}
+                            {isDiag ? b.label : item.answer || "—"}
                           </span>
                           <span className="shrink-0 font-mono-num text-[10.5px]" style={{ color: "var(--text-muted)" }}>
                             {formatRelTime(item.createdAt)}
@@ -1385,8 +1777,8 @@ export function WorkspacePage({
                         </div>
                         <div className="flex items-center justify-between gap-2 text-[11px]">
                           <span className="truncate" style={{ color: "var(--text-secondary)" }}>
-                            {isErr
-                              ? item.questionText || "点击查看原因与一键修复建议"
+                            {isDiag
+                              ? item.reason || item.questionText || "点击查看诊断与修复建议"
                               : item.questionText || item.displayModel || "（无题干摘要）"}
                           </span>
                           <span

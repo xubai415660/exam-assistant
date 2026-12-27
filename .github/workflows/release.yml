@@ -135,7 +135,7 @@ jobs:
       - name: 打包 macOS arm64 与 Intel x64 DMG
         run: |
           mkdir -p dist-release
-          pnpm --filter @lucid/desktop tauri build --target aarch64-apple-darwin --bundles dmg
+          pnpm --filter @lucid/desktop tauri build --target aarch64-apple-darwin --bundles app,dmg
           # 强门禁：校验单一 chrome-extension.zip 内嵌且保留完整子目录（BUG-012）
           APP_RES="apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/知微 · Lucid.app/Contents/Resources/resources"
           test -f "$APP_RES/chrome-extension.zip"

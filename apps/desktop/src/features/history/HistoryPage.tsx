@@ -33,7 +33,7 @@ import {
   type SolveRecordSummary
 } from "../../lib/ipc";
 import { EFFORT_OPTIONS } from "../models/helpers";
-import { diagnoseSolveError, sourceBadgeStyle } from "../workspace/WorkspacePage";
+import { diagnoseSolveError, isDiagnosticRecord, sourceBadgeStyle } from "../workspace/WorkspacePage";
 import { AddToBankModal } from "./AddToBankModal";
 
 const PAGE_SIZE = 25;
@@ -48,6 +48,7 @@ export function HistoryPage({
   banks,
   providers,
   refreshSignal,
+  latestRecordId = "",
   initialRecordId,
   onNavigate,
   onSeedMockBank,
@@ -58,6 +59,7 @@ export function HistoryPage({
   banks: BankSummary[];
   providers: ProviderItem[];
   refreshSignal: number;
+  latestRecordId?: string;
   initialRecordId?: string | null;
   onNavigate?: (target: "workspace" | "history" | "banks" | "models" | "usage" | "connect" | "settings") => void;
   onSeedMockBank?: () => Promise<void>;
@@ -105,8 +107,27 @@ export function HistoryPage({
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ tone: "ok" | "err" | "info"; text: string } | null>(null);
+  const [unreadNewCount, setUnreadNewCount] = useState<number>(0);
   const listReqSeqRef = useRef<number>(0);
   const detailReqSeqRef = useRef<number>(0);
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
+  const userScrolledRef = useRef<boolean>(false);
+  const lastRefreshSignalRef = useRef<number>(refreshSignal);
+  const lastKnownHeadIdRef = useRef<string>(latestRecordId);
+  const listItemsRef = useRef<SolveRecordSummary[]>([]);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    listItemsRef.current = listRes.items;
+  }, [listRes.items]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -148,7 +169,43 @@ export function HistoryPage({
 
   useEffect(() => {
     void loadList();
-  }, [loadList, refreshSignal]);
+  }, [loadList]);
+
+  useEffect(() => {
+    const headChanged = Boolean(latestRecordId) && latestRecordId !== lastKnownHeadIdRef.current;
+    const isGenuinelyNewRecord =
+      headChanged &&
+      Boolean(lastKnownHeadIdRef.current) &&
+      !listItemsRef.current.some((item) => item.id === latestRecordId);
+    if (latestRecordId) {
+      lastKnownHeadIdRef.current = latestRecordId;
+    }
+
+    if (refreshSignal === lastRefreshSignalRef.current && !headChanged) return;
+    lastRefreshSignalRef.current = refreshSignal;
+
+    // 用户正在向下翻看历史（scrollTop > 40px）或翻到非第 1 页时，仅真实新增记录才累加 +N 提示，避免收藏/标错/删改误触发（BUG-017）
+    if (userScrolledRef.current || page > 0) {
+      if (isGenuinelyNewRecord) {
+        setUnreadNewCount((c) => c + 1);
+      }
+      return;
+    }
+    void loadList();
+  }, [refreshSignal, latestRecordId, page, loadList]);
+
+  const handleJumpLatestHistory = () => {
+    userScrolledRef.current = false;
+    setUnreadNewCount(0);
+    if (page !== 0) {
+      setPage(0);
+    } else {
+      void loadList();
+    }
+    if (listScrollRef.current) {
+      listScrollRef.current.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
 
   // 按需懒加载可见列表缩略图
   useEffect(() => {
@@ -304,7 +361,13 @@ export function HistoryPage({
   const handleCopy = async (id: string, answer: string) => {
     await navigator.clipboard.writeText(answer);
     setCopiedId(id);
-    setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1000);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopiedId((cur) => (cur === id ? null : cur));
+    }, 1000);
   };
 
   const totalPages = Math.max(1, Math.ceil(listRes.total / PAGE_SIZE));
@@ -482,7 +545,32 @@ export function HistoryPage({
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_460px]">
         {/* 左侧主列表 */}
         <section className="codex-card flex flex-col overflow-hidden">
-          <div className="flex-1 divide-y overflow-y-auto" style={{ borderColor: "var(--border-subtle)" }}>
+          {unreadNewCount > 0 && (
+            <button
+              type="button"
+              onClick={handleJumpLatestHistory}
+              className="flex items-center justify-center gap-1.5 border-b px-3 py-1.5 text-[11.5px] font-semibold"
+              style={{
+                background: "var(--accent-soft)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--accent-primary)"
+              }}
+            >
+              <span>↑ 有 {unreadNewCount} 条新结果 · 查看最新</span>
+            </button>
+          )}
+          <div
+            ref={listScrollRef}
+            onScroll={(e) => {
+              const top = e.currentTarget.scrollTop;
+              userScrolledRef.current = top > 40;
+              if (top <= 8 && page === 0 && unreadNewCount > 0) {
+                handleJumpLatestHistory();
+              }
+            }}
+            className="flex-1 divide-y overflow-y-auto"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
             {loading && listRes.items.length === 0 ? (
               <div className="py-16 text-center text-[12.5px]" style={{ color: "var(--text-muted)" }}>
                 加载识题记录中…
@@ -529,9 +617,9 @@ export function HistoryPage({
               listRes.items.map((item) => {
                 const selected = item.id === selectedId;
                 const thumbUrl = thumbs[item.id];
-                const isErr = item.resultSource === "error";
+                const isErr = isDiagnosticRecord(item.resultSource, item.answer, item.reason);
                 const badge = sourceBadgeStyle(item.resultSource, item.usedBackup);
-                const errDiag = isErr ? diagnoseSolveError(item.reason, item.answer) : null;
+                const errDiag = isErr ? diagnoseSolveError(item.reason, item.answer, item.resultSource) : null;
                 return (
                   <div
                     key={item.id}
@@ -759,22 +847,25 @@ export function HistoryPage({
 
               <div className="max-h-[260px] overflow-y-auto text-[12.5px] leading-relaxed select-text">
                 {drawerTab === "answer" &&
-                  (detail.resultSource === "error" ? (
+                  (isDiagnosticRecord(detail.resultSource, detail.answer, detail.reason) ? (
                     (() => {
-                      const errDiag = diagnoseSolveError(detail.reason, detail.answer);
+                      const errDiag = diagnoseSolveError(detail.reason, detail.answer, detail.resultSource);
+                      const isSoft = errDiag.kind === "bank_miss" || errDiag.kind === "non_question";
                       return (
                         <div
                           className="space-y-2.5 rounded-xl border p-3"
                           style={{
-                            background: "var(--semantic-danger-soft)",
-                            borderColor: "rgba(255, 123, 123, 0.24)"
+                            background: isSoft ? "var(--semantic-warning-soft)" : "var(--semantic-danger-soft)",
+                            borderColor: isSoft
+                              ? "rgba(240, 194, 123, 0.28)"
+                              : "rgba(255, 123, 123, 0.24)"
                           }}
                         >
                           <div className="flex items-start gap-2">
                             <AlertCircle
                               size={15}
                               className="mt-0.5 shrink-0"
-                              style={{ color: "var(--semantic-danger)" }}
+                              style={{ color: isSoft ? "var(--semantic-warning)" : "var(--semantic-danger)" }}
                             />
                             <div className="min-w-0">
                               <div className="text-[13px] font-semibold" style={{ color: "var(--text-primary)" }}>
@@ -793,6 +884,21 @@ export function HistoryPage({
                           </ol>
 
                           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                            {errDiag.kind === "bank_miss" && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!isTauriRuntime()) return;
+                                  void ipc.retrySolve(detail.id, {
+                                    forceModel: true,
+                                    solveModeOverride: "model_only"
+                                  });
+                                }}
+                                className="btn-primary rounded-lg px-2.5 py-1 text-[11.5px] font-semibold"
+                              >
+                                本次改用模型补答
+                              </button>
+                            )}
                             {onNavigate && (errDiag.kind === "no_model" || errDiag.kind === "auth" || errDiag.kind === "network") && (
                               <button
                                 type="button"
@@ -873,13 +979,13 @@ export function HistoryPage({
                     className="mt-1"
                     style={{
                       color:
-                        detail.resultSource === "error"
+                        isDiagnosticRecord(detail.resultSource, detail.answer, detail.reason)
                           ? "var(--text-muted)"
                           : "var(--semantic-success)"
                     }}
                   >
-                    {detail.resultSource === "error"
-                      ? "本次未发起外部模型请求（请先按上方诊断建议修复配置或权限后重试）。"
+                    {isDiagnosticRecord(detail.resultSource, detail.answer, detail.reason)
+                      ? "本次未发起外部模型请求（0 Token）。"
                       : "本地题库命中，未发起外部模型请求（0 Token · ¥0.00）"}
                   </div>
                 ) : (
@@ -1042,7 +1148,7 @@ export function HistoryPage({
                     <RotateCcw size={12} />
                     <span>换模型重识</span>
                   </button>
-                  {detail.resultSource !== "error" && (
+                  {!isDiagnosticRecord(detail.resultSource, detail.answer, detail.reason) && (
                     <button
                       type="button"
                       onClick={() => setAddBankOpen(true)}

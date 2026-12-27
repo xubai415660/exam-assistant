@@ -22,7 +22,153 @@ pub const GENERAL_CALIBRATION: &str = "【通用全科作答准则】
 4. 遇到计算、逻辑或代码推演题，先严谨核对每一步再给最终结论。";
 
 pub const TRUNCATION_GUARD: &str = "【完整性校验（防瞎猜）】
-如果截图中某道题的选项明显被屏幕上下边缘截断不全（例如只能看到A、B看不到完整C、D），不要强行瞎猜该题：单题时直接回复「滚屏重识」；多题同屏时仅对完整可见的题作答，被截断的那道题标注「滚屏」。";
+如果截图中某道题的选项明显被屏幕上下边缘截断不全（例如只能看到A、B看不到完整C、D），不要强行瞎猜该题：单题时直接回复「题目不完整或被遮挡，请滚动页面后重识」；多题同屏时仅对完整可见的题作答，被截断的那道题标注「选项不全」。";
+
+/// 将旧版或模型偶发输出的孤立词「滚屏重识」统一规范化为可读状态提示（M11 BUG-016）
+pub fn normalize_truncated_answer(answer: &str) -> String {
+    let trimmed = answer.trim();
+    if trimmed == "滚屏重识"
+        || trimmed == "滚屏"
+        || trimmed == "请滚屏重识"
+        || trimmed.starts_with("滚屏重识")
+    {
+        return "题目不完整或被遮挡，请滚动页面后重识".to_string();
+    }
+    trimmed.to_string()
+}
+
+/// 判定模型返回是否属于「无有效考题 / 截断遮挡 / 无法识别」类无效结果（M11 BUG-022 / BUG-023）
+pub fn is_invalid_or_non_question_answer(answer: &str, reason: &str) -> bool {
+    let ans = answer.trim();
+    if ans.is_empty() {
+        return true;
+    }
+    let normalized = normalize_truncated_answer(ans);
+    // 若明确是有效单选/多选/判断/多题字母结论（如 "A", "ACD", "1:A 2:BC", "正确"），不误判为无效
+    let looks_like_valid_choice = {
+        let up = normalized.to_ascii_uppercase();
+        let clean: String = up
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != ',' && *c != '、')
+            .collect();
+        (!clean.is_empty()
+            && clean.len() <= 6
+            && clean.chars().all(|c| matches!(c, 'A'..='F')))
+            || normalized == "正确"
+            || normalized == "错误"
+            || normalized == "对"
+            || normalized == "错"
+    };
+    if looks_like_valid_choice {
+        return false;
+    }
+
+    let invalid_markers = [
+        "滚屏重识",
+        "题目不完整或被遮挡",
+        "题目不完整",
+        "选项不全",
+        "无题目可答",
+        "没有题目",
+        "未发现考题",
+        "未包含考题",
+        "未检测到考题",
+        "未识别出有效答案",
+        "无法作答",
+        "无法识别",
+        "非考题",
+        "截图为手机桌面",
+        "截图未包含",
+        "不是题目",
+        "无有效考题",
+    ];
+    if invalid_markers.iter().any(|m| normalized.contains(m)) {
+        return true;
+    }
+    let rsn = reason.trim();
+    (normalized == "无" || normalized == "无答案" || normalized.starts_with("无法确定"))
+        && (rsn.is_empty() || invalid_markers.iter().any(|m| rsn.contains(m)))
+}
+
+/// 自动监测低信息量与非考题门禁（M11 BUG-016）：至少 8 个有效字符且具备基本题干/选项/问句特征
+pub fn has_exam_question_signal(ocr_text: &str, extracted_with_options: usize) -> bool {
+    let compact: String = ocr_text
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    if compact.chars().count() < 8 {
+        return false;
+    }
+    if extracted_with_options > 0 {
+        return true;
+    }
+    let has_option_marker = ocr_text.lines().any(|line| {
+        let t = line.trim_start();
+        let bytes = t.as_bytes();
+        bytes.len() >= 2
+            && matches!(bytes[0], b'A'..=b'F' | b'a'..=b'f')
+            && matches!(bytes[1], b'.' | b')' | b':' | b' ' | b'\t')
+            || t.starts_with("A、")
+            || t.starts_with("B、")
+            || t.starts_with("C、")
+            || t.starts_with("D、")
+    });
+    let question_keywords = [
+        "？", "?", "（", "(", "以下", "下列", "关于", "属于", "正确", "错误", "单选", "多选",
+        "判断", "填空", "简答", "下列说法", "表述", "不正确的", "正确的是", "题目",
+    ];
+    let has_keyword = question_keywords.iter().any(|kw| ocr_text.contains(kw));
+    let has_numbered_stem = ocr_text.lines().any(|line| {
+        let t = line.trim_start();
+        let mut chars = t.chars();
+        if let Some(first) = chars.next() {
+            if first.is_ascii_digit() {
+                let rest: String = chars.take(3).collect();
+                return rest.contains('.') || rest.contains('、') || rest.contains('）') || rest.contains(')');
+            }
+        }
+        false
+    });
+    has_option_marker || has_keyword || has_numbered_stem
+}
+
+/// 归一化题干前 40 个有效字符（去空白与标点、统一小写），用于 20 槽语义去重
+pub fn normalize_stem_prefix_40(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric() || ('\u{4e00}'..='\u{9fff}').contains(c))
+        .flat_map(|c| c.to_lowercase())
+        .take(40)
+        .collect()
+}
+
+/// 基于字符 bigram Dice 系数计算两段归一化题干前缀的相似度（0.0..=1.0）
+pub fn stem_prefix_similarity(a: &str, b: &str) -> f64 {
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    if a == b {
+        return 1.0;
+    }
+    let ca: Vec<char> = a.chars().collect();
+    let cb: Vec<char> = b.chars().collect();
+    if ca.len() < 2 || cb.len() < 2 {
+        return if a == b { 1.0 } else { 0.0 };
+    }
+    let mut map_a: std::collections::HashMap<(char, char), usize> = std::collections::HashMap::new();
+    for pair in ca.windows(2) {
+        *map_a.entry((pair[0], pair[1])).or_insert(0) += 1;
+    }
+    let mut overlap = 0usize;
+    for pair in cb.windows(2) {
+        if let Some(cnt) = map_a.get_mut(&(pair[0], pair[1])) {
+            if *cnt > 0 {
+                *cnt -= 1;
+                overlap += 1;
+            }
+        }
+    }
+    (2.0 * overlap as f64) / ((ca.len() - 1 + cb.len() - 1) as f64)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
