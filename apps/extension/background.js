@@ -326,7 +326,56 @@ const GENERAL_CALIBRATION = `【通用全科作答准则】
 4. 遇到计算、逻辑或代码推演题，先严谨核对每一步再给最终结论。`;
 
 const TRUNCATION_GUARD = `【完整性校验（防瞎猜）】
-如果截图中某道题的选项明显被屏幕上下边缘截断不全（例如只能看到A、B看不到完整C、D），不要强行瞎猜该题：单题时直接回复「滚屏重识」；多题同屏时仅对完整可见的题作答，被截断的那道题标注「滚屏」。`;
+如果截图中某道题的选项明显被屏幕上下边缘截断不全（例如只能看到A、B看不到完整C、D），不要强行瞎猜该题：单题时直接回复「题目不完整或被遮挡，请滚动页面后重识」；多题同屏时仅对完整可见的题作答，被截断的那道题标注「选项不全」。`;
+
+function normalizeTruncatedAnswer(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  if (s === "滚屏重识" || s === "滚屏" || s === "请滚屏重识" || s.startsWith("滚屏重识")) {
+    return "题目不完整或被遮挡，请滚动页面后重识";
+  }
+  return s;
+}
+
+// 判定模型返回是否属于「无有效考题 / 画面截断 / 无法作答」类无效结果（M11 BUG-022 / BUG-023）
+function isInvalidOrNonQuestionSummary(summary) {
+  if (!summary || typeof summary !== "object") return true;
+  if (summary.source === "invalid") return true;
+  const ans = normalizeTruncatedAnswer(summary.answer || "");
+  if (!ans) return true;
+  const compactChoice = ans.toUpperCase().replace(/[\s,，、]/g, "");
+  if (
+    (/^[A-F]{1,6}$/.test(compactChoice)) ||
+    ans === "正确" || ans === "错误" || ans === "对" || ans === "错"
+  ) {
+    return false;
+  }
+  const invalidMarkers = [
+    "滚屏重识",
+    "题目不完整或被遮挡",
+    "题目不完整",
+    "选项不全",
+    "无题目可答",
+    "没有题目",
+    "未发现考题",
+    "未包含考题",
+    "未检测到考题",
+    "未识别出有效答案",
+    "无法作答",
+    "无法识别",
+    "非考题",
+    "截图为手机桌面",
+    "截图未包含",
+    "不是题目",
+    "无有效考题"
+  ];
+  if (invalidMarkers.some((m) => ans.includes(m))) return true;
+  const rsn = String(summary.reason || "").trim();
+  if ((ans === "无" || ans === "无答案" || ans.startsWith("无法确定")) && (!rsn || invalidMarkers.some((m) => rsn.includes(m)))) {
+    return true;
+  }
+  return false;
+}
 
 // 支持“单题页”与“同屏多题页（如 1. ... 2. ... 3. ...）”自适应提示词
 function buildSystemPrompt(mode, syllabusMode, customPrompt, questionLayout) {
@@ -356,10 +405,10 @@ ${TRUNCATION_GUARD}
   单选示例：C（单选）
   多选示例：ABCD（多选）
   判断示例：A 对（判断）
-  选项不全：滚屏重识
+  选项不全：题目不完整或被遮挡，请滚动页面后重识
 - 若同屏有多道题（2道及以上），只输出一行用空格分隔的题号+答案：
   示例：1:A  2:A  3:C
-  （多选如 2:ABC，判断如 3:A对，截断如 4:滚屏）`;
+  （多选如 2:ABC，判断如 3:A对，截断如 4:选项不全）`;
   }
 
   return `你是资深在线考试答题专家。${layoutHint}
@@ -757,6 +806,10 @@ async function renderBadgeStateForTabUnlocked(tabId, state) {
         question && `题目：${question}`
       ].filter(Boolean).join("\n");
       await updateActionBadge(tabId, "未中", "#d97706", title);
+      return;
+    }
+    // 无效/非考题/截断结果严禁覆写浏览器工具栏标题（BUG-023）
+    if (isInvalidOrNonQuestionSummary(parsed)) {
       return;
     }
     const caption = [badgeExtra, qtype].filter(Boolean).join(" · ");
@@ -1476,6 +1529,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.action === "DESKTOP_BRIDGE_PUSH_BANK") {
     lucidDesktopBridge.pushLocalBankToDesktop(msg.bank)
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
+    return true;
+  }
+
+  if (msg.action === "DESKTOP_BRIDGE_SET_SOLVE_MODE") {
+    lucidDesktopBridge.pushSolveModeToDesktop(msg.solveMode)
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
+    return true;
+  }
+
+  if (msg.action === "BRIDGE_WAKE_PING") {
+    lucidDesktopBridge.wakePing()
       .then((res) => sendResponse(res))
       .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
     return true;
@@ -2328,12 +2395,13 @@ chrome.runtime.onConnect.addListener((port) => {
         const resolvedMissDetail = resolvedSource !== "bank"
           ? (proxyResp.missDetail || (effectiveSolveMode === "hybrid" ? bankMissDiag?.detail : "") || "")
           : "";
+        const normalizedProxyAnswer = normalizeTruncatedAnswer(proxyResp.answer || "");
         const summary = {
-          answer: proxyResp.answer || "",
+          answer: normalizedProxyAnswer,
           qtype: proxyResp.qtype || "",
           reason: proxyResp.reason || "",
           question: proxyResp.question || formatExtractedPreview(extractedList),
-          raw: proxyResp.answer || "",
+          raw: normalizedProxyAnswer,
           source: resolvedSource,
           reordered: Boolean(proxyResp.reordered),
           mappedOptions: Array.isArray(proxyResp.mappedOptions) ? proxyResp.mappedOptions : [],
@@ -2341,43 +2409,55 @@ chrome.runtime.onConnect.addListener((port) => {
           missReason: resolvedMissReason,
           missDetail: resolvedMissDetail
         };
+        const invalidProxy = resolvedSource === "invalid" || isInvalidOrNonQuestionSummary(summary);
+        if (invalidProxy) {
+          summary.source = "invalid";
+        }
         const model = proxyResp.displayModel || proxyResp.model || "知微桌面端";
         const usedBackup = Boolean(proxyResp.usedBackup);
         const badgeExtra =
-          resolvedSource === "bank" ? "题库"
+          invalidProxy ? "无考题"
+          : resolvedSource === "bank" ? "题库"
           : resolvedSource === "hybrid" ? "混合"
           : usedBackup ? "备线" : "模型";
         const timestamp = Date.now();
         resultCommitted = true;
         safePost({ type: "DONE", mode, usedModel: model, usedBackup, badgeExtra, summary });
-        refreshAnswerBookmark(undefined, tab.id, summary.answer);
+        if (!invalidProxy) {
+          refreshAnswerBookmark(undefined, tab.id, summary.answer);
+        }
         const latestSettings = await getFullSettings().catch(() => settings);
-        await Promise.allSettled([
+        const tasks = [
           showLatestResult(summary, timestamp, model, {
-            source: resolvedSource,
+            source: invalidProxy ? "invalid" : resolvedSource,
             usedBackup,
             latencyMs: proxyResp.latencyMs || (timestamp - solveStartedAt),
             recordId: proxyResp.recordId || ""
-          }),
-          finishDelivery({
-            ...summary,
-            requestId: solveReqId,
-            status: "done",
-            model,
-            usedBackup,
-            extensionStatus: buildExtensionStatusPayload(latestSettings),
-            timestamp
           }),
           saveResult(summary, {
             recordId: proxyResp.recordId || undefined,
             timestamp,
             label: (msg.triggerLabel || "").slice(0, 160),
             model: model.slice(0, 160),
-            source: resolvedSource,
+            source: invalidProxy ? "invalid" : resolvedSource,
             usedBackup,
             layout: effectiveLayout
           })
-        ]);
+        ];
+        if (!invalidProxy) {
+          tasks.push(
+            finishDelivery({
+              ...summary,
+              requestId: solveReqId,
+              status: "done",
+              model,
+              usedBackup,
+              extensionStatus: buildExtensionStatusPayload(latestSettings),
+              timestamp
+            })
+          );
+        }
+        await Promise.allSettled(tasks);
         return;
       }
 
@@ -2479,6 +2559,13 @@ chrome.runtime.onConnect.addListener((port) => {
       } else {
         summary.source = "model";
       }
+      summary.answer = normalizeTruncatedAnswer(summary.answer || "");
+      const invalidDirect = !mixedBankReport && isInvalidOrNonQuestionSummary(summary);
+      if (invalidDirect) {
+        resultSource = "invalid";
+        summary.source = "invalid";
+        badgeExtra = "无考题";
+      }
       if (effectiveSolveMode === "hybrid" && bankMissDiag) {
         summary.missReason = bankMissDiag.code;
         summary.missDetail = bankMissDiag.detail;
@@ -2489,24 +2576,17 @@ chrome.runtime.onConnect.addListener((port) => {
       const reportReqId = crypto.randomUUID();
       resultCommitted = true;
       safePost({ type: "DONE", mode, usedModel: model, usedBackup, badgeExtra, summary });
-      refreshAnswerBookmark(undefined, tab.id, summary.answer);
+      if (!invalidDirect) {
+        refreshAnswerBookmark(undefined, tab.id, summary.answer);
+      }
       const latestSettings = await getFullSettings().catch(() => settings);
-      await Promise.allSettled([
+      const finalizeTasks = [
         showLatestResult(summary, timestamp, model, {
           source: resultSource,
           usedBackup,
           latencyMs,
           missReason: summary.missReason || "",
           missDetail: summary.missDetail || ""
-        }),
-        finishDelivery({
-          ...summary,
-          requestId: reportReqId,
-          status: "done",
-          model,
-          usedBackup,
-          extensionStatus: buildExtensionStatusPayload(latestSettings),
-          timestamp
         }),
         saveResult(summary, {
           timestamp,
@@ -2515,23 +2595,38 @@ chrome.runtime.onConnect.addListener((port) => {
           source: resultSource,
           usedBackup,
           layout: effectiveLayout
-        }),
-        lucidDesktopBridge.reportResult({
-          requestId: reportReqId,
-          status: "done",
-          answer: summary.answer || "",
-          reason: summary.reason || "",
-          questionText: summary.question || formatExtractedPreview(extractedList),
-          options: extractedList.length === 1 ? toStructuredOptions(extractedList[0]?.options) : undefined,
-          qtype: summary.qtype || "",
-          resultSource,
-          displayModel: model.slice(0, 160),
-          reordered: Boolean(summary.reordered),
-          mappedOptions: Array.isArray(summary.mappedOptions) ? summary.mappedOptions : [],
-          durationMs: latencyMs,
-          timestamp
         })
-      ]);
+      ];
+      // 非考题/无法作答结果严禁覆写桌面浮窗、手机推送与工具栏（BUG-023）
+      if (!invalidDirect) {
+        finalizeTasks.push(
+          finishDelivery({
+            ...summary,
+            requestId: reportReqId,
+            status: "done",
+            model,
+            usedBackup,
+            extensionStatus: buildExtensionStatusPayload(latestSettings),
+            timestamp
+          }),
+          lucidDesktopBridge.reportResult({
+            requestId: reportReqId,
+            status: "done",
+            answer: summary.answer || "",
+            reason: summary.reason || "",
+            questionText: summary.question || formatExtractedPreview(extractedList),
+            options: extractedList.length === 1 ? toStructuredOptions(extractedList[0]?.options) : undefined,
+            qtype: summary.qtype || "",
+            resultSource,
+            displayModel: model.slice(0, 160),
+            reordered: Boolean(summary.reordered),
+            mappedOptions: Array.isArray(summary.mappedOptions) ? summary.mappedOptions : [],
+            durationMs: latencyMs,
+            timestamp
+          })
+        );
+      }
+      await Promise.allSettled(finalizeTasks);
     } catch (err) {
       if (disconnected || abortedByAutoOff || err.name === "AbortError") return;
       if (isAutoTask && !(await isAutoRecognizeEnabled())) {

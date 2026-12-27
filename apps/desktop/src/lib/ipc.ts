@@ -780,6 +780,26 @@ export interface OpenExtensionsPageResult {
   note: string;
 }
 
+export interface SolveModeChangedEvent {
+  solveMode: SolveMode | string;
+  configVersion: number;
+  updatedAt: number;
+}
+
+export interface WatchNoticeEvent {
+  kind: "occluded" | "skipped" | "miss" | "invalid" | string;
+  recordId?: string;
+  message: string;
+  timestamp: number;
+}
+
+export interface SolveTriggerOptions {
+  region?: CaptureRegion | null;
+  forceModel?: boolean;
+  sampleText?: string | null;
+  solveModeOverride?: SolveMode | null;
+}
+
 export interface PairedClientItem {
   id: string;
   clientType: string;
@@ -792,10 +812,20 @@ export interface PairedClientItem {
   online: boolean;
 }
 
+export type BridgeConnectionState =
+  | "online"
+  | "standby"
+  | "revoked"
+  | "unpaired"
+  | "port_conflict";
+
 export interface BridgeStatusSnapshot {
   running: boolean;
   port: number;
   bindError: string | null;
+  connectionState?: BridgeConnectionState | string;
+  lastSeenAt?: number | null;
+  hasRevokedClients?: boolean;
   syncMode: BridgeSyncMode | string;
   solveMode?: SolveMode | string;
   autoSync: boolean;
@@ -1023,20 +1053,24 @@ export const ipc = {
   runHealthCheck: (testModels = true) =>
     invoke<HealthCheckReport>("health_run_check", { testModels }),
 
-  // M4: 截屏、框选、三级识题流水线、监控区与历史复盘
+  // M4 / M11: 截屏、框选、统一三模式、三级识题流水线、监控区与历史复盘
+  getSolveMode: () => invoke<SolveMode>("solve_get_mode"),
+  setSolveMode: (mode: SolveMode) =>
+    invoke<BridgeStatusSnapshot>("solve_set_mode", { mode }),
   listMonitors: () => invoke<MonitorDescriptor[]>("capture_list_monitors"),
   openCropOverlay: (purpose: "solve" | "watch_region" = "solve", forceModel = false) =>
     invoke<number>("crop_open_overlay", { purpose, forceModel }),
   cancelCropOverlay: () => invoke<void>("crop_cancel"),
   triggerSolve: (
     mode: "crop" | "region" | "quick" | "fullscreen" | "sample",
-    options?: { region?: CaptureRegion | null; forceModel?: boolean; sampleText?: string | null }
+    options?: SolveTriggerOptions
   ) =>
     invoke<number>("solve_trigger", {
       mode,
       region: options?.region ?? null,
       forceModel: options?.forceModel ?? false,
-      sampleText: options?.sampleText ?? null
+      sampleText: options?.sampleText ?? null,
+      solveModeOverride: options?.solveModeOverride ?? null
     }),
   cancelSolve: (requestId?: number) =>
     invoke<boolean>("solve_cancel", { requestId: requestId ?? null }),
@@ -1047,6 +1081,7 @@ export const ipc = {
       modelIdOverride?: string | null;
       effortOverride?: string | null;
       forceModel?: boolean;
+      solveModeOverride?: SolveMode | null;
     }
   ) =>
     invoke<number>("solve_retry", {
@@ -1054,7 +1089,8 @@ export const ipc = {
       providerIdOverride: overrides?.providerIdOverride ?? null,
       modelIdOverride: overrides?.modelIdOverride ?? null,
       effortOverride: overrides?.effortOverride ?? null,
-      forceModel: overrides?.forceModel ?? true
+      forceModel: overrides?.forceModel ?? true,
+      solveModeOverride: overrides?.solveModeOverride ?? null
     }),
   getWatchState: () => invoke<WatchStateSnapshot>("watch_get_state"),
   setWatchRegion: (region: CaptureRegion | null) =>
@@ -1195,6 +1231,14 @@ export const ipc = {
     listen<SolveErrorEvent>("solve:error", (e) => cb(e.payload)),
   onWatchState: (cb: (snap: WatchStateSnapshot) => void): Promise<UnlistenFn> =>
     listen<WatchStateSnapshot>("watch:state", (e) => cb(e.payload)),
+  onWatchNotice: (cb: (ev: WatchNoticeEvent) => void): Promise<UnlistenFn> =>
+    listen<WatchNoticeEvent>("watch:notice", (e) => cb(e.payload)),
+  onCropCancelled: (cb: () => void): Promise<UnlistenFn> =>
+    listen("crop:cancelled", () => cb()),
+  onHudNotice: (cb: (ev: WatchNoticeEvent) => void): Promise<UnlistenFn> =>
+    listen<WatchNoticeEvent>("lucid:hud-notice", (e) => cb(e.payload)),
+  onSolveModeChanged: (cb: (ev: SolveModeChangedEvent) => void): Promise<UnlistenFn> =>
+    listen<SolveModeChangedEvent>("solve:mode_changed", (e) => cb(e.payload)),
   onBridgeStatusChanged: (cb: (snap: BridgeStatusSnapshot) => void): Promise<UnlistenFn> =>
     listen<BridgeStatusSnapshot>("bridge:status_changed", (e) => cb(e.payload)),
   onBridgeHandshakeDone: (cb: (ev: BridgeHandshakeEvent) => void): Promise<UnlistenFn> =>

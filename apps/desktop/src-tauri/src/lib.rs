@@ -141,6 +141,8 @@ pub fn run() {
             commands::solve::crop_open_overlay,
             commands::solve::crop_cancel,
             commands::solve::crop_submit_selection,
+            commands::solve::solve_get_mode,
+            commands::solve::solve_set_mode,
             commands::solve::solve_trigger,
             commands::solve::solve_cancel,
             commands::solve::solve_retry,

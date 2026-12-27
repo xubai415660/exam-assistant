@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -11,6 +12,7 @@ import {
   RotateCcw,
   Shield,
   ShieldAlert,
+  Sparkles,
   Trash2,
   X
 } from "lucide-react";
@@ -21,8 +23,10 @@ import {
   type HudDisplayPayload,
   type HudStateSnapshot,
   type SolveChunkEvent,
+  type SolveMode,
   type SolveStatusEvent,
   type ThemeMode,
+  type WatchNoticeEvent,
   type WatchStateSnapshot
 } from "./lib/ipc";
 import { applyDocumentTheme, DEFAULT_THEME_MODE, watchSystemTheme } from "./lib/theme";
@@ -33,6 +37,35 @@ const FONT_SCALES = [
   { label: "偏大", single: 38, multi: 24 },
   { label: "特大", single: 46, multi: 28 }
 ];
+
+const SOLVE_MODE_META: Record<
+  SolveMode,
+  { short: string; label: string; bg: string; color: string }
+> = {
+  bank_only: {
+    short: "仅题库",
+    label: "仅题库模式（零消耗）",
+    bg: "var(--semantic-success-soft)",
+    color: "var(--semantic-success)"
+  },
+  hybrid: {
+    short: "混合",
+    label: "混合模式（题库优先）",
+    bg: "var(--semantic-cache-soft)",
+    color: "var(--semantic-cache)"
+  },
+  model_only: {
+    short: "纯模型",
+    label: "纯大模型模式",
+    bg: "var(--accent-soft)",
+    color: "var(--accent-primary)"
+  }
+};
+
+function normalizeSolveMode(raw?: string | null): SolveMode {
+  if (raw === "bank_only" || raw === "model_only") return raw;
+  return "hybrid";
+}
 
 const IDLE_PAYLOAD: HudDisplayPayload = {
   status: "idle",
@@ -48,6 +81,7 @@ const IDLE_PAYLOAD: HudDisplayPayload = {
 
 interface LiveStreamState {
   requestId: number;
+  triggerSource: string;
   stage: string;
   message: string;
   model: string;
@@ -60,19 +94,44 @@ interface LiveStreamState {
 export default function HudApp() {
   const [hudState, setHudState] = useState<HudStateSnapshot | null>(null);
   const [watchState, setWatchState] = useState<WatchStateSnapshot | null>(null);
+  const [solveMode, setSolveMode] = useState<SolveMode>("hybrid");
   const [history, setHistory] = useState<HudDisplayPayload[]>([]);
   const [viewIndex, setViewIndex] = useState<number>(0);
+  const [unreadCount, setUnreadCount] = useState<number>(0);
   const [liveStream, setLiveStream] = useState<LiveStreamState | null>(null);
-  const [showDetails, setShowDetails] = useState(false);
-  const [peekOpen, setPeekOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [scaleIdx, setScaleIdx] = useState(0);
   const [opacityIdx, setOpacityIdx] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [watchBusy, setWatchBusy] = useState(false);
+  const [notice, setNotice] = useState<WatchNoticeEvent | null>(null);
   const [activeModelHint, setActiveModelHint] = useState<string>("");
   const [platformOs, setPlatformOs] = useState<string>("macos");
+
   const themeRef = useRef<ThemeMode>(DEFAULT_THEME_MODE);
   const latestRequestIdRef = useRef<number>(0);
+  const viewIndexRef = useRef<number>(0);
+  const pendingAutoEnableWatchRef = useRef<boolean>(false);
   const copyTimerRef = useRef<number | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    viewIndexRef.current = viewIndex;
+    if (viewIndex === 0) {
+      setUnreadCount(0);
+    }
+  }, [viewIndex]);
+
+  const showTransientNotice = (ev: WatchNoticeEvent, durationMs = 4200) => {
+    setNotice(ev);
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      noticeTimerRef.current = null;
+      setNotice(null);
+    }, durationMs);
+  };
 
   useEffect(() => {
     applyDocumentTheme(DEFAULT_THEME_MODE);
@@ -80,22 +139,27 @@ export default function HudApp() {
     if (!isTauriRuntime()) return stopWatch;
     let disposed = false;
 
-    void Promise.all([ipc.getDiagnostics(), ipc.getWatchState(), ipc.getActiveRoute()]).then(
-      ([d, w, route]) => {
-        if (disposed) return;
-        setPlatformOs(d.os);
-        setHudState(d.hud);
-        setWatchState(w);
-        setActiveModelHint(route.primary.modelId);
-        themeRef.current = d.hud.themeMode;
-        applyDocumentTheme(d.hud.themeMode);
-        const nearestIdx = OPACITY_STEPS.reduce((best, val, idx) =>
+    void Promise.all([
+      ipc.getDiagnostics(),
+      ipc.getWatchState(),
+      ipc.getActiveRoute(),
+      ipc.getSolveMode().catch(() => "hybrid" as SolveMode)
+    ]).then(([d, w, route, mode]) => {
+      if (disposed) return;
+      setPlatformOs(d.os);
+      setHudState(d.hud);
+      setWatchState(w);
+      setSolveMode(normalizeSolveMode(mode));
+      setActiveModelHint(route.primary.modelId);
+      themeRef.current = d.hud.themeMode;
+      applyDocumentTheme(d.hud.themeMode);
+      const nearestIdx = OPACITY_STEPS.reduce(
+        (best, val, idx) =>
           Math.abs(val - d.hud.alpha) < Math.abs(OPACITY_STEPS[best] - d.hud.alpha) ? idx : best,
-          0
-        );
-        setOpacityIdx(nearestIdx);
-      }
-    );
+        0
+      );
+      setOpacityIdx(nearestIdx);
+    });
 
     const unsubs: Array<() => void> = [];
     const bind = (p: Promise<() => void>) => {
@@ -109,12 +173,49 @@ export default function HudApp() {
     };
 
     bind(ipc.onHudState((snap) => setHudState(snap)));
-    bind(ipc.onWatchState((snap) => setWatchState(snap)));
-    bind(ipc.onHudToggleDetails(() => setShowDetails((v) => !v)));
+    bind(
+      ipc.onWatchState((snap) => {
+        setWatchState(snap);
+        if (pendingAutoEnableWatchRef.current && snap.hasRegion && !snap.enabled) {
+          pendingAutoEnableWatchRef.current = false;
+          void ipc.setWatchEnabled(true).catch(() => {});
+        }
+        if (!snap.enabled) {
+          // 关闭自动监测仅清理自动监测触发的残留流式态，绝不误杀用户手动框选/快捷识题（M11 BUG-020）
+          setLiveStream((prev) =>
+            prev && prev.triggerSource === "auto_watch" ? null : prev
+          );
+        }
+      })
+    );
+    bind(
+      ipc.onCropCancelled(() => {
+        pendingAutoEnableWatchRef.current = false;
+      })
+    );
+    bind(ipc.onHudToggleDetails(() => setExpanded((v) => !v)));
+    bind(
+      ipc.onSolveModeChanged((ev) => {
+        setSolveMode(normalizeSolveMode(ev.solveMode));
+      })
+    );
+    bind(
+      ipc.onBridgeStatusChanged((snap) => {
+        if (snap.solveMode) {
+          setSolveMode(normalizeSolveMode(snap.solveMode));
+        }
+      })
+    );
     bind(
       ipc.onThemeChanged((mode) => {
         themeRef.current = mode;
         applyDocumentTheme(mode);
+      })
+    );
+    bind(
+      ipc.onHudNotice((ev) => {
+        setLiveStream(null);
+        showTransientNotice(ev, ev.kind === "miss" ? 6500 : 4200);
       })
     );
 
@@ -122,9 +223,10 @@ export default function HudApp() {
       ipc.onSolveStatus((ev: SolveStatusEvent) => {
         if (ev.requestId < latestRequestIdRef.current) return;
         latestRequestIdRef.current = ev.requestId;
-        setViewIndex(0);
+        // 严禁在用户翻看历史（viewIndex > 0）时强行跳回最新条（M11 BUG-017）
         setLiveStream((prev) => ({
           requestId: ev.requestId,
+          triggerSource: ev.triggerSource || prev?.triggerSource || "crop",
           stage: ev.stage,
           message: ev.message,
           model: ev.model || prev?.model || "",
@@ -145,6 +247,7 @@ export default function HudApp() {
               ? prev
               : {
                   requestId: ev.requestId,
+                  triggerSource: prev?.triggerSource || "crop",
                   stage: "model",
                   message: "生成中…",
                   model: ev.model,
@@ -193,30 +296,42 @@ export default function HudApp() {
         if (payload.requestId && payload.requestId < latestRequestIdRef.current) return;
         if (payload.requestId) latestRequestIdRef.current = payload.requestId;
         setLiveStream(null);
+        // 清屏事件重置队列与视图
+        if (payload.status === "idle") {
+          setHistory([]);
+          setViewIndex(0);
+          setUnreadCount(0);
+          return;
+        }
         setHistory((prev) => [payload, ...prev].slice(0, 200));
-        setViewIndex(0);
-        setPeekOpen(false);
+        // 阅读锁定防跳动（BUG-017）：翻看旧题时锁住当前条并累加 +N 未读角标，严格防 200 上限越界
+        if (viewIndexRef.current > 0) {
+          setViewIndex((i) => Math.min(199, i + 1));
+          setUnreadCount((c) => c + 1);
+        } else {
+          setViewIndex(0);
+          setUnreadCount(0);
+        }
       })
     );
 
     return () => {
       disposed = true;
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
       stopWatch();
       unsubs.forEach((fn) => fn());
     };
   }, []);
 
-  const showingLive = liveStream !== null && viewIndex === 0;
-  const current = history[viewIndex] ?? IDLE_PAYLOAD;
+  const safeViewIndex = history.length > 0 ? Math.min(viewIndex, history.length - 1) : 0;
+  const showingLive = liveStream !== null && safeViewIndex === 0;
+  const current = history[safeViewIndex] ?? IDLE_PAYLOAD;
   const isIdle = !showingLive && current.status === "idle";
   const isError = !showingLive && current.status === "error";
   const hasExtra = !showingLive && Boolean(current.reason || current.question);
-  const showDetailBox = hasExtra && (showDetails || peekOpen);
+  const modeMeta = SOLVE_MODE_META[solveMode];
 
-  // 防录屏状态三态（0=完全隐藏，2=Windows低版本兼容黑框，1/-1=未排除）
   const sharingCode = hudState?.actualSharingType ?? 0;
   const sharingBadge =
     sharingCode === 0
@@ -227,6 +342,62 @@ export default function HudApp() {
 
   const scale = FONT_SCALES[scaleIdx];
   const answerFontSize = current.answer.length > 10 ? scale.multi : scale.single;
+
+  const handleToggleAutoWatch = async () => {
+    if (!isTauriRuntime() || watchBusy) return;
+    setWatchBusy(true);
+    try {
+      if (!watchState?.hasRegion) {
+        // 未划监控区时点击直接唤起框选并在框完后自动开启（BUG-020 / AC-M11-05）
+        pendingAutoEnableWatchRef.current = true;
+        showTransientNotice({
+          kind: "info",
+          message: "请框选题目固定监控区，松手后将自动开启监测",
+          timestamp: Date.now()
+        });
+        await ipc.openCropOverlay("watch_region", false);
+        return;
+      }
+      const next = !watchState.enabled;
+      const snap = await ipc.setWatchEnabled(next);
+      setWatchState(snap);
+      showTransientNotice({
+        kind: "info",
+        message: next ? "已开启桌面固定监控区自动监测" : "已关闭自动监测（在途自动任务已中止）",
+        timestamp: Date.now()
+      }, 2400);
+    } catch (err) {
+      showTransientNotice({
+        kind: "invalid",
+        message: String(err),
+        timestamp: Date.now()
+      });
+    } finally {
+      setWatchBusy(false);
+    }
+  };
+
+  const handleSwitchMode = async (next: SolveMode) => {
+    if (next === solveMode || !isTauriRuntime()) return;
+    const hadLive = liveStream !== null;
+    try {
+      setSolveMode(next);
+      await ipc.setSolveMode(next);
+      if (hadLive) {
+        showTransientNotice({
+          kind: "info",
+          message: `已切换为「${SOLVE_MODE_META[next].short}」，将在下一题生效`,
+          timestamp: Date.now()
+        }, 3000);
+      }
+    } catch (err) {
+      showTransientNotice({
+        kind: "invalid",
+        message: String(err),
+        timestamp: Date.now()
+      });
+    }
+  };
 
   const handleCycleOpacity = async () => {
     const nextIdx = (opacityIdx + 1) % OPACITY_STEPS.length;
@@ -242,24 +413,30 @@ export default function HudApp() {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = window.setTimeout(() => {
         copyTimerRef.current = null;
         setCopied(false);
       }, 1100);
     } catch {
-      // 非激活浮窗在某些桌面策略下可能受限，忽略异常避免未捕获 Rejection
+      // 非激活浮窗在某些桌面策略下可能受限，忽略异常
     }
   };
 
-  const handleQuickRetry = async () => {
+  const handleQuickRetry = async (forceModel = true) => {
     if (!isTauriRuntime()) return;
-    if (current.recordId) {
-      await ipc.retrySolve(current.recordId, { forceModel: true }).catch(() => {});
+    const rid = notice?.recordId || current.recordId;
+    if (rid) {
+      setNotice(null);
+      await ipc.retrySolve(rid, {
+        forceModel,
+        solveModeOverride: forceModel ? "model_only" : undefined
+      }).catch(() => {});
     } else {
-      await ipc.triggerSolve("quick").catch(() => {});
+      await ipc.triggerSolve("quick", {
+        forceModel,
+        solveModeOverride: forceModel ? "model_only" : undefined
+      }).catch(() => {});
     }
   };
 
@@ -267,6 +444,11 @@ export default function HudApp() {
     if (!isTauriRuntime() || !liveStream) return;
     await ipc.cancelSolve(liveStream.requestId).catch(() => {});
     setLiveStream(null);
+  };
+
+  const jumpToLatest = () => {
+    setViewIndex(0);
+    setUnreadCount(0);
   };
 
   return (
@@ -278,70 +460,81 @@ export default function HudApp() {
           : undefined
       }
     >
-      {/* 36px 顶部拖拽栏 */}
+      {/* 34px 顶部拖拽栏：防录屏盾牌 + 可点击自动开关 + 模式微标/切换 + 展开收起 + 隐藏 */}
       <div
         data-tauri-drag-region
-        className="flex h-[36px] shrink-0 items-center justify-between border-b px-2.5"
+        className="flex h-[34px] shrink-0 items-center justify-between gap-1 border-b px-2"
         style={{ borderColor: "var(--border-subtle)" }}
       >
-        <div data-tauri-drag-region className="flex min-w-0 items-center gap-1.5">
-          <span className="shrink-0 text-[12px] font-semibold">知微浮窗</span>
+        <div data-tauri-drag-region className="flex min-w-0 items-center gap-1">
           <span
-            className="flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold"
+            className="flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-semibold"
             style={{ background: sharingBadge.bg, color: sharingBadge.color }}
+            title="系统防录屏共享保护状态（点击不抢前台焦点）"
           >
             {sharingBadge.ok ? <Shield size={10} /> : <ShieldAlert size={10} />}
             <span>{sharingBadge.label}</span>
           </span>
-          <span
-            className="flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium"
+
+          {/* M11 Phase 2B：可点击自动监测开关（仅控制桌面固定监控区自动监测，零失焦） */}
+          <button
+            type="button"
+            disabled={watchBusy}
+            onClick={() => void handleToggleAutoWatch()}
+            className="flex h-[22px] shrink-0 items-center gap-1 rounded-full border px-2 text-[10px] font-semibold transition-colors disabled:opacity-50"
             style={{
               background: watchState?.enabled
                 ? "var(--semantic-success-soft)"
                 : "var(--bg-surface-elevated)",
-              color: watchState?.enabled ? "var(--semantic-success)" : "var(--text-muted)"
+              borderColor: watchState?.enabled
+                ? "var(--semantic-success)"
+                : "var(--border-subtle)",
+              color: watchState?.enabled ? "var(--semantic-success)" : "var(--text-secondary)"
             }}
+            title="点击直接开/关「桌面固定监控区自动监测」（不影响浏览器插件独立开关）；未划区时将直接唤起框选"
           >
-            <Radio size={9} className={watchState?.enabled ? "animate-pulse" : ""} />
-            <span>自动:{watchState?.enabled ? "开" : "关"}</span>
-          </span>
+            <Radio size={9.5} className={watchState?.enabled ? "animate-pulse" : ""} />
+            <span>
+              {!watchState?.hasRegion
+                ? "自动:先框区"
+                : watchState.enabled
+                  ? "自动:开"
+                  : "自动:关"}
+            </span>
+          </button>
+
+          {!expanded && (
+            <button
+              type="button"
+              onClick={() => setExpanded(true)}
+              className="flex h-[22px] shrink-0 items-center rounded-full px-1.5 text-[10px] font-semibold"
+              style={{ background: modeMeta.bg, color: modeMeta.color }}
+              title={`当前：${modeMeta.label}（点击展开切换模式）`}
+            >
+              {modeMeta.short}
+            </button>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          {showingLive ? (
-            <button
-              type="button"
-              onClick={() => void handleCancelActive()}
-              className="flex h-6 items-center gap-0.5 rounded-md border px-1.5 text-[10.5px] font-medium"
-              style={{
-                background: "var(--semantic-danger-soft)",
-                borderColor: "transparent",
-                color: "var(--semantic-danger)"
-              }}
-              title="中止当前识题"
-            >
-              <X size={11} />
-              <span>中止</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void handleQuickRetry()}
-              className="flex h-6 w-6 items-center justify-center rounded-md border"
-              style={{
-                background: "var(--bg-surface-elevated)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-secondary)"
-              }}
-              title="重新识题"
-            >
-              <RotateCcw size={11} />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="flex h-6 items-center gap-0.5 rounded-md border px-1.5 text-[10px] font-medium"
+            style={{
+              background: expanded ? "var(--accent-soft)" : "var(--bg-surface-elevated)",
+              borderColor: expanded ? "transparent" : "var(--border-subtle)",
+              color: expanded ? "var(--accent-primary)" : "var(--text-secondary)"
+            }}
+            title={expanded ? "收起至紧凑态（仅看答案）" : "展开解析、模式切换与字号透明度"}
+          >
+            <span>{expanded ? "收起" : "展开"}</span>
+            {expanded ? <ChevronUp size={10.5} /> : <ChevronDown size={10.5} />}
+          </button>
           <button
             type="button"
             onClick={() => void ipc.hideHud()}
-            className="flex h-6 items-center gap-1 rounded-md border px-1.5 text-[10.5px] font-medium"
+            className="flex h-6 w-6 items-center justify-center rounded-md border"
             style={{
               background: "var(--bg-surface-elevated)",
               borderColor: "var(--border-subtle)",
@@ -354,25 +547,103 @@ export default function HudApp() {
         </div>
       </div>
 
-      {/* 34px 紧凑控制条（点击不抢焦点） */}
-      <div
-        className="flex h-[34px] shrink-0 items-center gap-1.5 border-b px-2.5"
-        style={{ borderColor: "var(--border-subtle)" }}
-      >
-        <HudPill active={showDetails} onClick={() => setShowDetails((v) => !v)}>
-          {showDetails ? "含解析" : "纯答案"}
-        </HudPill>
-        <HudPill onClick={() => setScaleIdx((i) => (i + 1) % FONT_SCALES.length)}>
-          字号:{scale.label}
-        </HudPill>
-        <HudPill onClick={() => void handleCycleOpacity()}>
-          透明 {Math.round(OPACITY_STEPS[opacityIdx] * 100)}%
-        </HudPill>
-        <HudPill active={copied} tone="success" disabled={isIdle || isError} onClick={() => void handleCopy()}>
-          {copied ? <Check size={11} /> : <Copy size={11} />}
-          <span>{copied ? "已复制" : "复制"}</span>
-        </HudPill>
-      </div>
+      {/* 展开态专属辅控栏：三模式直切 + 字号 + 透明度 + 清屏（全程零 <input>） */}
+      {expanded && (
+        <div
+          className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b px-2.5 py-1.5"
+          style={{ borderColor: "var(--border-subtle)", background: "var(--bg-surface-elevated)" }}
+        >
+          <div className="flex items-center gap-1">
+            {(["bank_only", "hybrid", "model_only"] as SolveMode[]).map((m) => {
+              const active = solveMode === m;
+              const meta = SOLVE_MODE_META[m];
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => void handleSwitchMode(m)}
+                  className="h-6 rounded-md px-2 text-[10.5px] font-semibold transition-colors"
+                  style={{
+                    background: active ? meta.bg : "transparent",
+                    color: active ? meta.color : "var(--text-muted)"
+                  }}
+                >
+                  {meta.short}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-1">
+            <HudPill onClick={() => setScaleIdx((i) => (i + 1) % FONT_SCALES.length)}>
+              字号:{scale.label}
+            </HudPill>
+            <HudPill onClick={() => void handleCycleOpacity()}>
+              透明 {Math.round(OPACITY_STEPS[opacityIdx] * 100)}%
+            </HudPill>
+            <HudPill
+              disabled={history.length === 0 && !liveStream}
+              onClick={() => {
+                setHistory([]);
+                setViewIndex(0);
+                setUnreadCount(0);
+                setLiveStream(null);
+                setNotice(null);
+              }}
+              title="清屏（仅清空浮窗队列）"
+            >
+              <Trash2 size={10.5} />
+            </HudPill>
+          </div>
+        </div>
+      )}
+
+      {/* 柔和轻提示条（遮挡跳过 / 非考题跳过 / 仅题库未命中，绝不覆盖有效答案） */}
+      {notice && (
+        <div
+          className="flex shrink-0 items-center justify-between gap-2 border-b px-2.5 py-1.5 text-[11px]"
+          style={{
+            background:
+              notice.kind === "info"
+                ? "var(--accent-soft)"
+                : "var(--semantic-warning-soft)",
+            borderColor: "var(--border-subtle)",
+            color:
+              notice.kind === "info"
+                ? "var(--accent-primary)"
+                : "var(--semantic-warning)"
+          }}
+        >
+          <div className="flex min-w-0 items-center gap-1.5">
+            <AlertTriangle size={11.5} className="shrink-0" />
+            <span className="truncate">{notice.message}</span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            {notice.kind === "miss" && (
+              <button
+                type="button"
+                onClick={() => void handleQuickRetry(true)}
+                className="flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                style={{
+                  background: "var(--bg-surface)",
+                  color: "var(--text-primary)"
+                }}
+              >
+                <Sparkles size={10} />
+                <span>模型补答</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              className="opacity-70 hover:opacity-100"
+              title="关闭提示"
+            >
+              <X size={11} />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 主展示区 */}
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 py-2.5">
@@ -412,7 +683,7 @@ export default function HudApp() {
               >
                 {liveStream.contentText}
               </div>
-            ) : liveStream.thinkingText ? (
+            ) : liveStream.thinkingText && expanded ? (
               <div
                 className="select-text whitespace-pre-wrap rounded-lg border p-2 text-[11.5px] leading-relaxed"
                 style={{
@@ -424,7 +695,7 @@ export default function HudApp() {
                 {liveStream.thinkingText.slice(-260)}
               </div>
             ) : (
-              <div className="py-3 text-[12px]" style={{ color: "var(--text-muted)" }}>
+              <div className="py-2 text-[12px]" style={{ color: "var(--text-muted)" }}>
                 正在等待首字响应…
               </div>
             )}
@@ -434,8 +705,8 @@ export default function HudApp() {
             <div className="flex items-center justify-between gap-2 text-[11px]">
               <div className="flex min-w-0 items-center gap-1.5">
                 <span className="truncate font-semibold" style={{ color: "var(--text-secondary)" }}>
-                  {current.qtype}
-                  {current.sourceLabel ? ` · ${current.sourceLabel}` : ""}
+                  {current.sourceLabel || current.qtype}
+                  {current.qtype && current.sourceLabel ? ` · ${current.qtype}` : ""}
                 </span>
                 {current.usedBackup && (
                   <span
@@ -450,23 +721,23 @@ export default function HudApp() {
                 )}
               </div>
               <span className="shrink-0 font-mono-num" style={{ color: "var(--text-muted)" }}>
-                {!isError && current.latencyMs > 0 ? `${current.latencyMs}ms` : "不抢焦点"}
+                {!isError && current.latencyMs > 0 ? `${current.latencyMs}ms` : activeModelHint || "0失焦"}
               </span>
             </div>
 
             {isError ? (
               <div
-                className="space-y-2 rounded-lg border p-2.5"
+                className="space-y-1.5 rounded-lg border p-2.5"
                 style={{
                   background: "var(--semantic-danger-soft)",
                   borderColor: "rgba(255, 123, 123, 0.25)"
                 }}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[12.5px] font-semibold" style={{ color: "var(--semantic-danger)" }}>
+                  <span className="text-[12px] font-semibold" style={{ color: "var(--semantic-danger)" }}>
                     本次识题未完成
                   </span>
-                  <HudPill active onClick={() => void handleQuickRetry()}>
+                  <HudPill active onClick={() => void handleQuickRetry(true)}>
                     <RotateCcw size={11} />
                     <span>重试</span>
                   </HudPill>
@@ -477,9 +748,9 @@ export default function HudApp() {
               </div>
             ) : (
               <div
-                className="font-mono-num select-text leading-tight font-bold break-words"
+                className="font-mono-num select-text break-words font-bold leading-tight"
                 style={{
-                  fontSize: `${isIdle ? 20 : answerFontSize}px`,
+                  fontSize: `${isIdle ? 19 : answerFontSize}px`,
                   color: isIdle ? "var(--text-muted)" : "var(--semantic-success)"
                 }}
               >
@@ -487,26 +758,8 @@ export default function HudApp() {
               </div>
             )}
 
-            {!isError && hasExtra && !showDetails && (
-              <button
-                type="button"
-                onClick={() => setPeekOpen((v) => !v)}
-                className="flex items-center justify-between rounded-lg border px-2.5 py-1 text-[11px]"
-                style={{
-                  background: "var(--bg-surface-elevated)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)"
-                }}
-              >
-                <span>{isError ? "查看错误详情" : "包含考点解析与题干"}</span>
-                <span className="flex items-center gap-0.5 font-medium" style={{ color: "var(--accent-primary)" }}>
-                  {peekOpen ? "收起" : "展开"}
-                  {peekOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-                </span>
-              </button>
-            )}
-
-            {!isError && showDetailBox && (
+            {/* 展开态：展示可滚动考点解析与题干核对 */}
+            {!isError && expanded && hasExtra && (
               <div
                 className="select-text space-y-2 rounded-lg border p-2.5 text-[12px] leading-relaxed"
                 style={{
@@ -517,7 +770,7 @@ export default function HudApp() {
                 {current.reason && (
                   <div>
                     <div className="text-[10.5px] font-semibold" style={{ color: "var(--text-muted)" }}>
-                      {isError ? "错误说明" : "考点解析"}
+                      考点解析
                     </div>
                     <div className="mt-0.5 whitespace-pre-wrap">{current.reason}</div>
                   </div>
@@ -538,42 +791,63 @@ export default function HudApp() {
         )}
       </div>
 
-      {/* 34px 底部历史导航条 */}
+      {/* 32px 紧凑底栏：历史翻页 + [最新 +N] 锁定恢复 + 复制 + 重识/中止 */}
       <div
-        className="flex h-[34px] shrink-0 items-center justify-between border-t px-2.5"
+        className="flex h-[32px] shrink-0 items-center justify-between gap-1 border-t px-2"
         style={{ borderColor: "var(--border-subtle)" }}
       >
         <div className="flex items-center gap-1">
-          <HudPill disabled={viewIndex + 1 >= history.length} onClick={() => setViewIndex((i) => i + 1)}>
+          <HudPill
+            disabled={viewIndex + 1 >= history.length}
+            onClick={() => setViewIndex((i) => Math.min(history.length - 1, i + 1))}
+            title="上一条历史"
+          >
             <ChevronLeft size={11} />
           </HudPill>
-          <HudPill disabled={viewIndex <= 0} onClick={() => setViewIndex((i) => Math.max(0, i - 1))}>
+          <span className="min-w-[34px] text-center font-mono-num text-[10.5px]" style={{ color: "var(--text-muted)" }}>
+            {history.length > 0 ? `${viewIndex + 1}/${history.length}` : "0/0"}
+          </span>
+          <HudPill
+            disabled={viewIndex <= 0}
+            onClick={() => setViewIndex((i) => Math.max(0, i - 1))}
+            title="下一条历史"
+          >
             <ChevronRight size={11} />
           </HudPill>
-          <HudPill
-            active={viewIndex === 0 && history.length > 0}
-            disabled={viewIndex === 0}
-            onClick={() => setViewIndex(0)}
-          >
-            最新
-          </HudPill>
-          <HudPill
-            disabled={history.length === 0 && !liveStream}
-            onClick={() => {
-              setHistory([]);
-              setViewIndex(0);
-              setLiveStream(null);
-            }}
-          >
-            <Trash2 size={10.5} />
-          </HudPill>
+
+          {unreadCount > 0 ? (
+            <HudPill active tone="success" onClick={jumpToLatest} title="有新结果到达，点击回到最新">
+              <span>最新 +{unreadCount}</span>
+            </HudPill>
+          ) : viewIndex > 0 ? (
+            <HudPill active onClick={jumpToLatest}>
+              <span>{liveStream ? "识别中…" : "回最新"}</span>
+            </HudPill>
+          ) : null}
         </div>
 
-        <span className="truncate font-mono-num text-[10.5px]" style={{ color: "var(--text-muted)" }}>
-          {history.length > 0
-            ? `历史 ${viewIndex + 1}/${history.length}`
-            : activeModelHint || "待机"}
-        </span>
+        <div className="flex items-center gap-1">
+          <HudPill
+            active={copied}
+            tone="success"
+            disabled={isIdle || isError}
+            onClick={() => void handleCopy()}
+          >
+            {copied ? <Check size={11} /> : <Copy size={11} />}
+            <span>{copied ? "已复制" : "复制"}</span>
+          </HudPill>
+          {liveStream ? (
+            <HudPill tone="danger" active onClick={() => void handleCancelActive()}>
+              <X size={11} />
+              <span>中止</span>
+            </HudPill>
+          ) : (
+            <HudPill onClick={() => void handleQuickRetry(false)} title="重新识题">
+              <RotateCcw size={11} />
+              <span>重识</span>
+            </HudPill>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -584,22 +858,35 @@ function HudPill({
   onClick,
   active,
   disabled,
+  title,
   tone = "accent"
 }: {
   children: React.ReactNode;
   onClick: () => void;
   active?: boolean;
   disabled?: boolean;
-  tone?: "accent" | "success";
+  title?: string;
+  tone?: "accent" | "success" | "danger";
 }) {
-  const activeBg = tone === "success" ? "var(--semantic-success-soft)" : "var(--accent-soft)";
-  const activeColor = tone === "success" ? "var(--semantic-success)" : "var(--accent-primary)";
+  const activeBg =
+    tone === "success"
+      ? "var(--semantic-success-soft)"
+      : tone === "danger"
+        ? "var(--semantic-danger-soft)"
+        : "var(--accent-soft)";
+  const activeColor =
+    tone === "success"
+      ? "var(--semantic-success)"
+      : tone === "danger"
+        ? "var(--semantic-danger)"
+        : "var(--accent-primary)";
   return (
     <button
       type="button"
       disabled={disabled}
+      title={title}
       onClick={onClick}
-      className="flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-opacity disabled:opacity-40"
+      className="flex h-6 items-center gap-1 rounded-md border px-2 text-[10.5px] font-medium transition-opacity disabled:opacity-40"
       style={{
         background: active ? activeBg : "var(--bg-surface-elevated)",
         borderColor: active ? "transparent" : "var(--border-subtle)",

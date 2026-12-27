@@ -49,7 +49,7 @@
 
 | 功能模块 | 能做什么 | 适用端 |
 | :--- | :--- | :--- |
-| **智能识题与防录屏** | 跨屏框选、固定监控区、自动监测与防录屏浮窗；插件支持 `仅题库 / 混合 / 纯大模型` 三策略与未命中清晰提示。 | 桌面端 · 扩展 |
+| **智能识题与防录屏** | 跨屏框选、固定监控区、防自窗误触与语义去重自动监测；顶栏/浮窗/扩展统一 `仅题库 / 混合 / 纯大模型` 三策略，浮窗直控自动开关与阅读锁定。 | 桌面端 · 扩展 |
 | **本地题库与刷题** | 支持 `.xlsx / .csv / .json` 与 QuizLens 导入、多库启停、刷题/核对模式及 `A–F` 选项换序核对。 | 桌面端 · 扩展 |
 | **识题记录与复盘** | 全量本地留存原图、OCR 与答案解析，支持中文全文检索、收藏/错题本、换模型重识及 MD / JSON / CSV 导出。 | 桌面端 · 扩展 |
 | **模型与主备容灾** | 内置百炼、DeepSeek、智谱、OpenAI、Gemini、Anthropic 与中转预设；支持识图测速与超时/限流无感切备线。 | 桌面端 · 扩展 |
@@ -109,10 +109,10 @@
 
 | 平台 / 端 | 当前版本 | 系统 / 环境要求 | 获取方式 | 交付与验收状态 |
 | :--- | :---: | :--- | :--- | :--- |
-| **macOS 桌面端** | `3.1.1` | macOS 12+（需授予屏幕录制与辅助功能权限） | Apple Silicon：[Lucid-3.1.1-macos-arm64.dmg](https://github.com/xubai415660/exam-assistant/releases/download/v3.1.1/Lucid-3.1.1-macos-arm64.dmg)（[v3.1.1 Release](https://github.com/xubai415660/exam-assistant/releases/tag/v3.1.1)）<br />Intel：随云端构建自动补齐至同页（或源码 `pnpm dev:desktop`） | **`v3.1.1` 安装包已发布**（含 2 步插件「一拖即装」与扩展完整性根治，未公证首开需放行）；`.app` 内部目录树与全量门禁全绿 |
-| **Windows 桌面端** | `3.1.1` | Windows 10 (2004+) / 11（需 WebView2） | [v3.1.1 Release](https://github.com/xubai415660/exam-assistant/releases/tag/v3.1.1) 随云端构建自动补齐 NSIS 安装包<br />或本机源码：`pnpm build:desktop` | **源码已实现**（核心跨端单测与 POSIX ZIP 校验全绿）；**Windows 原生离线 OCR 待补齐（当前截屏识题自动走视觉大模型）**，原生防录屏与安装包**待 Windows 真机实测** |
-| **浏览器扩展** | `3.1.1` | Chrome / Edge / Brave / Opera / Vivaldi | CRX3 拖拽版：[Lucid-3.1.1-chrome-extension.crx](https://github.com/xubai415660/exam-assistant/releases/download/v3.1.1/Lucid-3.1.1-chrome-extension.crx)<br />ZIP 压缩包：[Lucid-3.1.1-chrome-extension.zip](https://github.com/xubai415660/exam-assistant/releases/download/v3.1.1/Lucid-3.1.1-chrome-extension.zip) 或加载 [`apps/extension/`](apps/extension/) | **`v3.1.1` 双格式已发布**（支持 `.crx` / `.zip` 导出、三模式、`A–F` 选项换序核对与一键全量同步，零多余权限）；CRX3 验签与单测全绿 |
-| **Android / 网页端** | APK `v2.5`<br />Web `3.1.1` | Android 手机或任意手机浏览器 | 稳定 APK：[exam-assistant-v2.5-android-debug.apk](https://github.com/xubai415660/exam-assistant/releases/download/v3.1.1/exam-assistant-v2.5-android-debug.apk)<br />新版预览：随云端构建自动补齐至 [v3.1.1 Release](https://github.com/xubai415660/exam-assistant/releases/tag/v3.1.1)<br />网页端：手机浏览器直访桌面扫码地址 | **`v2.5` APK 稳定兼容桌面内置接收服务**；`3.1.1` 预览 APK 为新签名（安装前需先卸旧版）；手机浏览器免装即用最新界面 |
+| **macOS 桌面端** | `3.2.0` | macOS 12+（需授予屏幕录制与辅助功能权限） | Apple Silicon：[Lucid-3.2.0-macos-arm64.dmg](https://github.com/xubai415660/exam-assistant/releases/download/v3.2.0/Lucid-3.2.0-macos-arm64.dmg)（[v3.2.0 Release](https://github.com/xubai415660/exam-assistant/releases/tag/v3.2.0)）<br />Intel：随云端构建自动补齐至同页（或源码 `pnpm dev:desktop`） | **`v3.2.0` 安装包已发布**（含三模式统一、自动监测防误触去重、浮窗直控与阅读锁定，未公证首开需放行）；`.app` 内部目录树与全量门禁全绿 |
+| **Windows 桌面端** | `3.2.0` | Windows 10 (2004+) / 11（需 WebView2） | [v3.2.0 Release](https://github.com/xubai415660/exam-assistant/releases/tag/v3.2.0) 随云端构建自动补齐 NSIS 安装包<br />或本机源码：`pnpm build:desktop` | **源码已实现**（核心跨端单测与 POSIX ZIP 校验全绿）；**Windows 原生离线 OCR 待补齐（当前截屏识题自动走视觉大模型）**，原生防录屏与安装包**待 Windows 真机实测** |
+| **浏览器扩展** | `3.2.0` | Chrome / Edge / Brave / Opera / Vivaldi | CRX3 拖拽版：[Lucid-3.2.0-chrome-extension.crx](https://github.com/xubai415660/exam-assistant/releases/download/v3.2.0/Lucid-3.2.0-chrome-extension.crx)<br />ZIP 压缩包：[Lucid-3.2.0-chrome-extension.zip](https://github.com/xubai415660/exam-assistant/releases/download/v3.2.0/Lucid-3.2.0-chrome-extension.zip) 或加载 [`apps/extension/`](apps/extension/) | **`v3.2.0` 双格式已发布**（修复 MV3 连接 403、五态在线感知、双向模式实时同步、重连自动补历史与非考题隔离，零多余权限）；CRX3 验签与单测全绿 |
+| **Android / 网页端** | APK `v2.5`<br />Web `3.2.0` | Android 手机或任意手机浏览器 | 稳定 APK：[exam-assistant-v2.5-android-debug.apk](https://github.com/xubai415660/exam-assistant/releases/download/v3.2.0/exam-assistant-v2.5-android-debug.apk)<br />新版预览：随云端构建自动补齐至 [v3.2.0 Release](https://github.com/xubai415660/exam-assistant/releases/tag/v3.2.0)<br />网页端：手机浏览器直访桌面扫码地址 | **`v2.5` APK 稳定兼容桌面内置接收服务**；`3.2.0` 预览 APK 为新签名（安装前需先卸旧版）；手机浏览器免装即用最新界面 |
 
 <sub>macOS 未公证放行命令：<code>xattr -cr "/Applications/知微 · Lucid.app"</code>；下载校验命令：<code>shasum -a 256 -c SHA256SUMS.txt</code>。</sub>
 
@@ -124,7 +124,7 @@
 
 ### 1. 启动桌面端
 
-macOS 与 Windows 用户可直接下载上方 `v3.1.1` 安装包运行；如需源码调试，请运行以下命令启动（需 Node.js 20+、`pnpm` 与 Rust）：
+macOS 与 Windows 用户可直接下载上方 `v3.2.0` 安装包运行；如需源码调试，请运行以下命令启动（需 Node.js 20+、`pnpm` 与 Rust）：
 
 ```bash
 git clone https://github.com/xubai415660/exam-assistant.git

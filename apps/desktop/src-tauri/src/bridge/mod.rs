@@ -5,7 +5,8 @@ use crate::banks::{list_banks, SyncedBankItem};
 use crate::db::Database;
 use crate::matcher::{BankQuestion, MappedOptionDetail};
 use crate::models::store::{
-    get_active_route, get_config_version, get_provider, reveal_provider_api_key, SecretStore,
+    bump_config_version, get_active_route, get_config_version, get_provider,
+    reveal_provider_api_key, SecretStore,
 };
 use chrono::Utc;
 use rusqlite::{params, OptionalExtension};
@@ -20,6 +21,7 @@ use tokio::sync::{broadcast, watch};
 
 pub const BRIDGE_DEFAULT_PORT: u16 = 18766;
 pub const BRIDGE_TOKEN_HEADER: &str = "X-Lucid-Bridge-Token";
+pub const BRIDGE_EXTENSION_ORIGIN_HEADER: &str = "X-Lucid-Extension-Origin";
 
 pub fn normalize_solve_mode(raw: &str) -> &'static str {
     match raw.trim() {
@@ -111,6 +113,7 @@ pub struct BridgeConfigSnapshot {
     pub banks_version: i64,
     pub sync_mode: String,
     pub solve_mode: String,
+    pub solve_mode_updated_at: i64,
     pub primary: BridgeModelRoute,
     pub backup_enabled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -267,12 +270,30 @@ pub struct PairedClientItem {
     pub online: bool,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BridgeSolveModeRequest {
+    pub solve_mode: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BridgeSolveModeResponse {
+    pub ok: bool,
+    pub solve_mode: String,
+    pub config_version: i64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BridgeStatusSnapshot {
     pub running: bool,
     pub port: u16,
     pub bind_error: Option<String>,
+    /// 四维语义状态：online | standby | revoked | unpaired | port_conflict
+    pub connection_state: String,
+    pub last_seen_at: Option<i64>,
+    pub has_revoked_clients: bool,
     pub sync_mode: String,
     pub solve_mode: String,
     pub auto_sync: bool,
@@ -423,6 +444,14 @@ impl BridgeService {
         self.solve_mode.lock().unwrap().clone()
     }
 
+    pub fn get_solve_mode_updated_at(&self, db: &Database) -> i64 {
+        db.get_setting("solve_mode_updated_at")
+            .ok()
+            .flatten()
+            .and_then(|s| serde_json::from_str::<i64>(&s).ok())
+            .unwrap_or(0)
+    }
+
     pub fn set_solve_mode(
         &self,
         db: &Database,
@@ -430,11 +459,25 @@ impl BridgeService {
         app: Option<&AppHandle>,
     ) -> Result<BridgeStatusSnapshot, String> {
         let normalized = normalize_solve_mode(mode);
+        let now = Utc::now().timestamp_millis();
         db.set_setting(
             "bridge_solve_mode",
             &serde_json::to_string(normalized).unwrap(),
         )?;
+        db.set_setting("solve_mode_updated_at", &now.to_string())?;
+        // 必须递增 config_version，避免扩展重连对比版本号时静默跳过 solveMode 对齐（BUG-021）
+        let _ = bump_config_version(db)?;
         *self.solve_mode.lock().unwrap() = normalized.to_string();
+        if let Some(a) = app {
+            let _ = a.emit(
+                "solve:mode_changed",
+                serde_json::json!({
+                    "solveMode": normalized,
+                    "configVersion": get_config_version(db),
+                    "updatedAt": now,
+                }),
+            );
+        }
         self.notify_config_updated(db, app);
         Ok(self.status_snapshot(db))
     }
@@ -528,6 +571,8 @@ impl BridgeService {
             .map_err(|e| format!("更新客户端同步模式失败: {e}"))?;
             Ok(())
         })?;
+        // 同步递增 config_version，确保在线与休眠待机扩展唤醒后均拉取最新同步模式
+        let _ = bump_config_version(db)?;
         self.notify_config_updated(db, app);
         Ok(self.status_snapshot(db))
     }
@@ -751,10 +796,47 @@ impl BridgeService {
     pub fn status_snapshot(&self, db: &Database) -> BridgeStatusSnapshot {
         let clients = self.list_active_clients(db);
         let online_count = clients.iter().filter(|c| c.online).count();
+        let running = self.is_running();
+        let bind_error = self.bind_error.lock().unwrap().clone();
+        let last_seen_at = clients
+            .iter()
+            .filter_map(|c| c.last_seen_at.or(Some(c.created_at)))
+            .max();
+        let has_revoked_clients: bool = db
+            .with_conn(|conn| {
+                let cnt: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM paired_clients
+                         WHERE client_type = 'extension' AND revoked_at IS NOT NULL",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0);
+                Ok(cnt > 0)
+            })
+            .unwrap_or(false);
+
+        let connection_state = if !running && bind_error.is_some() {
+            "port_conflict"
+        } else if online_count > 0 {
+            "online"
+        } else if running && !clients.is_empty() {
+            // 18766 正常运行且存在未吊销配对记录：Chrome MV3 Service Worker 休眠属健康待机态（BUG-019）
+            "standby"
+        } else if clients.is_empty() && has_revoked_clients {
+            "revoked"
+        } else {
+            "unpaired"
+        }
+        .to_string();
+
         BridgeStatusSnapshot {
-            running: self.is_running(),
+            running,
             port: self.port,
-            bind_error: self.bind_error.lock().unwrap().clone(),
+            bind_error,
+            connection_state,
+            last_seen_at,
+            has_revoked_clients,
             sync_mode: self.get_sync_mode(),
             solve_mode: self.get_solve_mode(),
             auto_sync: self.get_auto_sync(),
@@ -850,6 +932,7 @@ impl BridgeService {
             banks_version,
             sync_mode,
             solve_mode,
+            solve_mode_updated_at: self.get_solve_mode_updated_at(db),
             primary,
             backup_enabled: route.backup_enabled,
             backup,

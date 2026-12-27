@@ -575,7 +575,7 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
             let ctrl = app.state::<WindowController>();
             match event.id.as_ref() {
                 "tray_quick_solve" => {
-                    let _ = trigger_solve_async(app, "quick", None, false, None);
+                    let _ = trigger_solve_async(app, "quick", None, false, None, None);
                 }
                 "tray_crop_solve" => {
                     let _ = open_crop_overlays(app, "solve", false);
@@ -652,7 +652,7 @@ pub fn register_default_shortcuts(app: &AppHandle, ctrl: &WindowController) {
     if gs
         .on_shortcut(quick_sc, |app, _s, event| {
             if event.state() == ShortcutState::Pressed {
-                let _ = trigger_solve_async(app, "quick", None, false, None);
+                let _ = trigger_solve_async(app, "quick", None, false, None, None);
             }
         })
         .is_ok()

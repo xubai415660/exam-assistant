@@ -115,6 +115,61 @@ export function ConnectPage({
   const onlineCount = bridgeStatus?.onlineCount ?? 0;
   const pairedClients = bridgeStatus?.pairedClients ?? [];
   const hasConnectedExt = onlineCount > 0;
+  const connectionState =
+    bridgeStatus?.connectionState ||
+    (bridgeStatus?.bindError && !bridgeStatus?.running
+      ? "port_conflict"
+      : onlineCount > 0
+        ? "online"
+        : bridgeStatus?.running && pairedClients.length > 0
+          ? "standby"
+          : bridgeStatus?.hasRevokedClients
+            ? "revoked"
+            : "unpaired");
+  const isStandby = connectionState === "standby";
+  const isRevoked = connectionState === "revoked";
+  const isPortConflict = connectionState === "port_conflict";
+  const latestSeenAt =
+    bridgeStatus?.lastSeenAt ??
+    pairedClients.reduce<number | null>((acc, c) => {
+      const ts = c.lastSeenAt ?? c.createdAt;
+      return !acc || ts > acc ? ts : acc;
+    }, null);
+
+  const extBadge = hasConnectedExt
+    ? {
+        bg: "var(--semantic-success-soft)",
+        fg: "var(--semantic-success)",
+        dot: "var(--semantic-success)",
+        text: `实时在线 (${onlineCount})`
+      }
+    : isStandby
+      ? {
+          bg: "var(--accent-soft)",
+          fg: "var(--accent-primary)",
+          dot: "var(--accent-primary)",
+          text: `已配对 · 休眠待机`
+        }
+      : isRevoked
+        ? {
+            bg: "var(--semantic-warning-soft)",
+            fg: "var(--semantic-warning)",
+            dot: "var(--semantic-warning)",
+            text: "授权已吊销"
+          }
+        : isPortConflict
+          ? {
+              bg: "var(--semantic-danger-soft)",
+              fg: "var(--semantic-danger)",
+              dot: "var(--semantic-danger)",
+              text: "端口被占用"
+            }
+          : {
+              bg: "var(--bg-surface-elevated)",
+              fg: "var(--text-muted)",
+              dot: "var(--border-strong)",
+              text: "尚未配对"
+            };
 
   const handleSyncNow = async () => {
     if (!isTauriRuntime()) return;
@@ -410,53 +465,93 @@ export function ConnectPage({
         </div>
       )}
 
-      {/* 双卡网格：左卡浏览器插件（M6-A），右卡安卓 18765 预览（M6-B） */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+      {/* 双卡网格：窄屏 <1160px 自动单列堆叠防裁切（BUG-020） */}
+      <div className="grid grid-cols-1 gap-5 min-[1160px]:grid-cols-12">
         {/* 左卡：浏览器插件协同与一键安装（占 7 列） */}
-        <section className="codex-card flex flex-col gap-4 p-5 lg:col-span-7">
+        <section className="codex-card flex min-w-0 flex-col gap-4 p-5 min-[1160px]:col-span-7">
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex items-center gap-3">
+            <div className="flex min-w-0 items-center gap-3">
               <div
-                className="flex h-10 w-10 items-center justify-center rounded-xl"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
                 style={{ background: "var(--accent-soft)", color: "var(--accent-primary)" }}
               >
                 <Chrome size={20} />
               </div>
-              <div>
-                <div className="flex items-center gap-2">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-[15px] font-semibold">浏览器插件（Chrome / Edge / Brave）</h2>
                   <span
                     className="flex items-center gap-1 rounded-full px-2 py-0.5 font-mono-num text-[10.5px] font-semibold"
                     style={{
-                      background: hasConnectedExt
-                        ? "var(--semantic-success-soft)"
-                        : "var(--bg-surface-elevated)",
-                      color: hasConnectedExt
-                        ? "var(--semantic-success)"
-                        : "var(--text-muted)"
+                      background: extBadge.bg,
+                      color: extBadge.fg
                     }}
+                    title={
+                      isStandby
+                        ? "Chrome 扩展空闲约 30 秒会自动进入休眠省电待机，切回考题页或点击扩展图标即刻自动唤醒同步，无需重新配对。"
+                        : undefined
+                    }
                   >
                     <span
                       className="h-1.5 w-1.5 rounded-full"
                       style={{
-                        background: hasConnectedExt
-                          ? "var(--semantic-success)"
-                          : "var(--border-strong)"
+                        background: extBadge.dot
                       }}
                     />
-                    {hasConnectedExt ? `已连接 (${onlineCount})` : "未连接"}
+                    {extBadge.text}
                   </span>
                 </div>
                 <p className="mt-0.5 text-[12px]" style={{ color: "var(--text-secondary)" }}>
-                  四重防跨站安全桥接 · 当前主模型{" "}
-                  <code className="font-mono-num">
-                    {activeRoute?.primary.modelId || "未配置"}
-                  </code>{" "}
-                  · 联动 <span className="font-mono-num">{enabledBanksCount}</span> 个启用题库
+                  {isStandby ? (
+                    <>
+                      用时自动唤醒 · 最近活跃{" "}
+                      <span className="font-mono-num">{formatRelativeTime(latestSeenAt)}</span> ·
+                      当前主模型{" "}
+                      <code className="font-mono-num">
+                        {activeRoute?.primary.modelId || "未配置"}
+                      </code>
+                    </>
+                  ) : (
+                    <>
+                      四重防跨站安全桥接 · 当前主模型{" "}
+                      <code className="font-mono-num">
+                        {activeRoute?.primary.modelId || "未配置"}
+                      </code>{" "}
+                      · 联动 <span className="font-mono-num">{enabledBanksCount}</span> 个启用题库
+                    </>
+                  )}
                 </p>
               </div>
             </div>
           </div>
+
+          {isStandby && (
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-[12px]"
+              style={{
+                background: "var(--accent-soft)",
+                borderColor: "transparent",
+                color: "var(--text-primary)"
+              }}
+            >
+              <span className="leading-relaxed">
+                已与扩展完成配对（最近活跃 {formatRelativeTime(latestSeenAt)}）。浏览器后台空闲休眠属正常省电行为，在考题网页使用或点击插件图标时将自动唤醒并同步最新配置。
+              </span>
+              <button
+                type="button"
+                disabled={busyAction === "sync"}
+                onClick={() => void handleSyncNow()}
+                className="shrink-0 rounded-lg border px-2.5 py-1 text-[11.5px] font-medium"
+                style={{
+                  background: "var(--bg-surface)",
+                  borderColor: "var(--border-strong)",
+                  color: "var(--text-primary)"
+                }}
+              >
+                检测唤醒
+              </button>
+            </div>
+          )}
 
           {/* 浏览器选择器与自适应主按钮 */}
           <div
@@ -508,7 +603,7 @@ export function ConnectPage({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {hasConnectedExt ? (
+              {hasConnectedExt || isStandby ? (
                 <>
                   <button
                     type="button"
@@ -517,7 +612,7 @@ export function ConnectPage({
                     className="btn-primary flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12.5px] font-semibold disabled:opacity-50"
                   >
                     <RefreshCw size={13} className={busyAction === "sync" ? "animate-spin" : ""} />
-                    <span>立即同步至插件</span>
+                    <span>{hasConnectedExt ? "立即同步至插件" : "广播并检测同步"}</span>
                   </button>
                   <button
                     type="button"
@@ -607,7 +702,7 @@ export function ConnectPage({
                 题库版本 v{bridgeStatus?.banksVersion ?? 1}
               </span>
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               {(
                 [
                   { id: "bank_only", label: "仅题库（零消耗）", desc: "未命中绝不调模型" },
@@ -788,7 +883,13 @@ export function ConnectPage({
                   onClick={() => {
                     void navigator.clipboard.writeText(bridgeStatus.activePairNonce);
                     setCopiedNonce(true);
-                    setTimeout(() => setCopiedNonce(false), 1800);
+                    if (nonceTimerRef.current !== null) {
+                      window.clearTimeout(nonceTimerRef.current);
+                    }
+                    nonceTimerRef.current = window.setTimeout(() => {
+                      nonceTimerRef.current = null;
+                      setCopiedNonce(false);
+                    }, 1800);
                   }}
                   className="flex items-center gap-1 font-mono-num text-[11px]"
                   style={{ color: "var(--text-muted)" }}
@@ -829,7 +930,9 @@ export function ConnectPage({
                           style={{
                             background: client.online
                               ? "var(--semantic-success)"
-                              : "var(--border-strong)"
+                              : bridgeStatus?.running
+                                ? "var(--accent-primary)"
+                                : "var(--border-strong)"
                           }}
                         />
                         <span className="truncate font-semibold">{client.name}</span>
@@ -847,10 +950,16 @@ export function ConnectPage({
                           style={{
                             color: client.online
                               ? "var(--semantic-success)"
-                              : "var(--text-muted)"
+                              : bridgeStatus?.running
+                                ? "var(--accent-primary)"
+                                : "var(--text-muted)"
                           }}
                         >
-                          {client.online ? "SSE 在线" : "离线"}
+                          {client.online
+                            ? "实时在线"
+                            : bridgeStatus?.running
+                              ? "休眠待机"
+                              : "桥接未启"}
                         </span>
                       </div>
                       <div

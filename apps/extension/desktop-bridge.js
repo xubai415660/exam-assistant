@@ -5,6 +5,7 @@
   const BRIDGE_DEFAULT_PORT = 18766;
   const BRIDGE_BASE = `http://127.0.0.1:${BRIDGE_DEFAULT_PORT}`;
   const TOKEN_HEADER = "X-Lucid-Bridge-Token";
+  const EXTENSION_ORIGIN_HEADER = "X-Lucid-Extension-Origin";
   const STORAGE_KEY = "desktopBridgeState";
   const BANK_DB_NAME = "question-bank";
   const BANK_STORE_NAME = "banks";
@@ -16,6 +17,7 @@
     clientId: "",
     syncMode: "desktop_proxy", // desktop_proxy | full_offline
     solveMode: "hybrid", // bank_only | hybrid | model_only
+    solveModeUpdatedAt: 0,
     configVersion: 0,
     banksVersion: 0,
     desktopVersion: "",
@@ -42,6 +44,8 @@
   let hydratePromise = null;
   let connectPromise = null;
   let sseAbortController = null;
+  let sseActive = false;
+  let lastWakePingAt = 0;
   let reconnectTimer = null;
   let reconnectBackoffMs = 3000;
 
@@ -120,6 +124,29 @@
     };
   }
 
+  function getExtensionOriginValue() {
+    try {
+      if (typeof chrome !== "undefined" && chrome.runtime?.getURL) {
+        return new URL(chrome.runtime.getURL("")).origin;
+      }
+      if (typeof chrome !== "undefined" && chrome.runtime?.id) {
+        return `chrome-extension://${chrome.runtime.id}`;
+      }
+    } catch (_) {
+      // 忽略异常
+    }
+    return "";
+  }
+
+  function buildBridgeHeaders(extra = {}) {
+    const headers = { ...extra };
+    const extOrigin = getExtensionOriginValue();
+    if (extOrigin) {
+      headers[EXTENSION_ORIGIN_HEADER] = extOrigin;
+    }
+    return headers;
+  }
+
   async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 4500) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -127,6 +154,7 @@
       const resp = await fetch(url, {
         cache: "no-store",
         ...options,
+        headers: buildBridgeHeaders(options.headers || {}),
         signal: controller.signal
       });
       const text = await resp.text();
@@ -322,10 +350,16 @@
       storagePatch.customPrompt = snapshot.customPrompt;
     }
 
-    // 同步 solveMode：首次初始化、一键全量同步、或配置版本递增时对齐；否则尊重插件本地最新选择
+    // 同步 solveMode：首次初始化、一键全量同步、配置版本递增或模式时间戳更新时对齐（BUG-021 修复）
     const incomingConfigVer = Number(snapshot.configVersion) || 0;
+    const incomingModeUpdatedAt = Number(snapshot.solveModeUpdatedAt) || 0;
     const desktopSolveMode = normalizeSolveMode(snapshot.solveMode);
-    if (forceAlign || !stored.solveMode || incomingConfigVer > state.configVersion) {
+    const shouldAlignMode =
+      forceAlign ||
+      !stored.solveMode ||
+      incomingConfigVer > state.configVersion ||
+      (incomingModeUpdatedAt > 0 && incomingModeUpdatedAt > (Number(state.solveModeUpdatedAt) || 0));
+    if (shouldAlignMode) {
       storagePatch.solveMode = desktopSolveMode;
     }
 
@@ -350,6 +384,7 @@
       status: "connected",
       syncMode,
       solveMode: storagePatch.solveMode || stored.solveMode || desktopSolveMode,
+      solveModeUpdatedAt: Math.max(Number(state.solveModeUpdatedAt) || 0, incomingModeUpdatedAt),
       configVersion: incomingConfigVer,
       banksVersion: Number(snapshot.banksVersion) || state.banksVersion,
       primarySummary: formatRouteSummary(primary),
@@ -552,27 +587,30 @@
     await chrome.storage.local.set({ solveHistory: merged.slice(0, HISTORY_LIMIT) }).catch(() => {});
 
     if (updateLatest && chrome.storage?.session?.set) {
-      const newest = valid[0];
-      const curSession = await chrome.storage.session.get("latestSolveResult").catch(() => ({}));
-      const curTs = Number(curSession?.latestSolveResult?.timestamp) || 0;
-      if (!curTs || newest.timestamp >= curTs) {
-        await chrome.storage.session.set({
-          latestSolveResult: {
-            recordId: newest.recordId || newest.id,
-            answer: newest.answer,
-            qtype: newest.qtype,
-            reason: newest.reason,
-            question: newest.question,
-            source: newest.source,
-            model: newest.model,
-            usedBackup: newest.usedBackup,
-            reordered: newest.reordered,
-            mappedOptions: newest.mappedOptions,
-            latencyMs: newest.durationMs,
-            timestamp: newest.timestamp,
-            fromDesktop: newest.fromDesktop
-          }
-        }).catch(() => {});
+      // 无效/未命中/报错记录不得覆盖弹窗最新有效答案卡（BUG-022 / BUG-023）
+      const newest = valid.find((row) => !["invalid", "error", "miss"].includes(row.source));
+      if (newest) {
+        const curSession = await chrome.storage.session.get("latestSolveResult").catch(() => ({}));
+        const curTs = Number(curSession?.latestSolveResult?.timestamp) || 0;
+        if (!curTs || newest.timestamp >= curTs) {
+          await chrome.storage.session.set({
+            latestSolveResult: {
+              recordId: newest.recordId || newest.id,
+              answer: newest.answer,
+              qtype: newest.qtype,
+              reason: newest.reason,
+              question: newest.question,
+              source: newest.source,
+              model: newest.model,
+              usedBackup: newest.usedBackup,
+              reordered: newest.reordered,
+              mappedOptions: newest.mappedOptions,
+              latencyMs: newest.durationMs,
+              timestamp: newest.timestamp,
+              fromDesktop: newest.fromDesktop
+            }
+          }).catch(() => {});
+        }
       }
     }
     return valid.length;
@@ -694,6 +732,7 @@
   }
 
   function stopSse() {
+    sseActive = false;
     if (sseAbortController) {
       try {
         sseAbortController.abort();
@@ -729,10 +768,10 @@
         const resp = await fetch(`${BRIDGE_BASE}/bridge/events`, {
           method: "GET",
           cache: "no-store",
-          headers: {
+          headers: buildBridgeHeaders({
             Accept: "text/event-stream",
             [TOKEN_HEADER]: tokenSnapshot
-          },
+          }),
           signal: controller.signal
         });
 
@@ -748,6 +787,7 @@
           throw new Error(`SSE HTTP ${resp.status}`);
         }
 
+        sseActive = true;
         reconnectBackoffMs = 3000;
         const reader = resp.body.getReader();
         const decoder = new TextDecoder("utf-8");
@@ -823,10 +863,12 @@
         }
 
         if (!controller.signal.aborted && state.bridgeToken) {
+          sseActive = false;
           await persistState({ status: "disconnected" });
           scheduleReconnect(3000);
         }
       } catch (_) {
+        sseActive = false;
         if (controller.signal.aborted) return;
         if (state.status !== "revoked") {
           await persistState({ status: "disconnected" });
@@ -842,7 +884,7 @@
 
     const run = (async () => {
       try {
-        // 显式携带自定义头确保 MV3 Service Worker 稳定发送 Origin: chrome-extension://... 并返回 paired 状态
+        // 显式携带自定义头（兼容 Chrome MV3 省略 Origin 的 GET 请求）并返回 paired 状态
         const health = await fetchJsonWithTimeout(
           `${BRIDGE_BASE}/bridge/health`,
           {
@@ -855,12 +897,22 @@
           2500
         );
         if (!health.ok || !health.data?.ok) {
-          throw new Error("桌面端桥接服务未响应");
+          const reason = health.data?.error || `桌面端拒绝连接（HTTP ${health.status}）`;
+          await persistState({
+            status: state.status === "revoked" ? "revoked" : "disconnected",
+            lastError: silent ? state.lastError : reason
+          });
+          scheduleReconnect();
+          return {
+            ok: false,
+            error: reason,
+            state: publicState()
+          };
         }
         const remoteBanksVersion = Number(health.data.banksVersion) || 0;
+        // 严禁在 pullConfig() 之前覆写 state.configVersion，否则会吞掉桌面端 solveMode/配置变更（BUG-021）
         await persistState({
-          desktopVersion: health.data.appVersion || "",
-          configVersion: Number(health.data.configVersion) || state.configVersion
+          desktopVersion: health.data.appVersion || ""
         });
 
         // 1. 若用户手动输入了配对码，直接执行配对
@@ -868,13 +920,14 @@
           return await pairWithNonce(manualNonce.trim(), false);
         }
 
-        // 2. 若已有本地持久化令牌，直接拉取配置并按需增量同步题库、建立 SSE
+        // 2. 若已有本地持久化令牌，直接拉取配置并按需增量同步题库、补拉休眠期间历史并建立 SSE
         if (state.bridgeToken) {
           const pulled = await pullConfig();
           if (pulled.ok) {
             if (!state.lastBankSyncAt || remoteBanksVersion > state.banksVersion) {
               void syncBanks({ force: !state.lastBankSyncAt }).catch(() => {});
             }
+            void syncHistory({ limit: 40 }).catch(() => {});
             startSse();
             return { ok: true, state: publicState() };
           }
@@ -1005,7 +1058,10 @@
     );
     const latencyMs = Date.now() - start;
     if (!health.ok || !health.data?.ok) {
-      return { success: false, error: "无法连接知微桌面端（127.0.0.1:18766）" };
+      return {
+        success: false,
+        error: health.data?.error || `无法连接知微桌面端（HTTP ${health.status || "网络错误"}）`
+      };
     }
     return {
       success: true,
@@ -1015,6 +1071,63 @@
     };
   }
 
+  async function pushSolveModeToDesktop(mode) {
+    await ensureHydrated();
+    const normalized = normalizeSolveMode(mode);
+    if (!state.bridgeToken) {
+      await persistState({ solveMode: normalized });
+      return { ok: false, offline: true, solveMode: normalized };
+    }
+    try {
+      const res = await fetchJsonWithTimeout(
+        `${BRIDGE_BASE}/bridge/solve-mode`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+            [TOKEN_HEADER]: state.bridgeToken
+          },
+          body: JSON.stringify({ solveMode: normalized })
+        },
+        4000
+      );
+      if (res.status === 401 || res.status === 403) {
+        stopSse();
+        await persistState({
+          status: "revoked",
+          bridgeToken: "",
+          lastError: res.data?.error || "桌面端授权已吊销"
+        });
+        return { ok: false, error: res.data?.error || "授权失效" };
+      }
+      if (!res.ok || !res.data?.ok) {
+        return { ok: false, error: res.data?.error || `同步模式失败（HTTP ${res.status}）` };
+      }
+      await persistState({
+        solveMode: normalizeSolveMode(res.data.solveMode || normalized),
+        solveModeUpdatedAt: Date.now(),
+        configVersion: Number(res.data.configVersion) || state.configVersion
+      });
+      return { ok: true, solveMode: state.solveMode, configVersion: state.configVersion };
+    } catch (_) {
+      return { ok: false, offline: true, solveMode: normalized };
+    }
+  }
+
+  async function wakePing() {
+    await ensureHydrated();
+    if (sseActive && state.status === "connected" && state.bridgeToken) {
+      return { ok: true, alreadyOnline: true, state: publicState() };
+    }
+    const now = Date.now();
+    if (now - lastWakePingAt < 25000) {
+      return { ok: true, throttled: true, state: publicState() };
+    }
+    lastWakePingAt = now;
+    return probeAndConnect({ silent: true });
+  }
+
   function init() {
     void ensureHydrated().then(() => probeAndConnect({ silent: true }));
   }
@@ -1022,9 +1135,11 @@
   globalScope.lucidDesktopBridge = {
     init,
     probeAndConnect,
+    wakePing,
     pullConfig,
     syncBanks,
     pushLocalBankToDesktop,
+    pushSolveModeToDesktop,
     syncHistory,
     fullSyncNow,
     getState: async () => {

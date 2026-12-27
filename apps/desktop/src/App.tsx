@@ -45,10 +45,12 @@ import {
   type ReasoningEffort,
   type ReceiverPairingSnapshot,
   type SolveChunkEvent,
+  type SolveMode,
   type SolveRecordSummary,
   type SolveStatusEvent,
   type SystemDiagnostics,
   type ThemeMode,
+  type WatchNoticeEvent,
   type WatchStateSnapshot
 } from "./lib/ipc";
 import { applyDocumentTheme, DEFAULT_THEME_MODE, watchSystemTheme } from "./lib/theme";
@@ -65,8 +67,40 @@ import { UsagePage } from "./features/usage/UsagePage";
 import { WorkspacePage, type LiveSolveViewState } from "./features/workspace/WorkspacePage";
 
 type NavKey = "workspace" | "history" | "banks" | "models" | "usage" | "connect" | "settings";
-type TopPopover = "env" | "health" | "solve" | "shortcuts" | null;
+type TopPopover = "mode" | "env" | "health" | "solve" | "shortcuts" | null;
 type EnvTab = "banks" | "models" | "connect";
+
+const SOLVE_MODE_META: Record<
+  SolveMode,
+  { label: string; short: string; desc: string; bg: string; color: string }
+> = {
+  bank_only: {
+    label: "仅题库模式",
+    short: "仅题库",
+    desc: "0 Token 离线匹配，未命中绝不调模型",
+    bg: "var(--semantic-success-soft)",
+    color: "var(--semantic-success)"
+  },
+  hybrid: {
+    label: "混合·题库优先",
+    short: "混合·题库优先",
+    desc: "优先本地题库 0 Token 秒出，未命中自动回退模型",
+    bg: "var(--semantic-cache-soft)",
+    color: "var(--semantic-cache)"
+  },
+  model_only: {
+    label: "纯大模型模式",
+    short: "纯大模型",
+    desc: "跳过本地题库，直接交由视觉大模型作答",
+    bg: "var(--accent-soft)",
+    color: "var(--accent-primary)"
+  }
+};
+
+function normalizeSolveMode(raw?: string | null): SolveMode {
+  if (raw === "bank_only" || raw === "model_only") return raw;
+  return "hybrid";
+}
 
 interface NavGroup {
   title?: string;
@@ -118,6 +152,11 @@ export default function App() {
 
   const [openPopover, setOpenPopover] = useState<TopPopover>(null);
   const [envTab, setEnvTab] = useState<EnvTab>("models");
+  const [solveMode, setSolveMode] = useState<SolveMode>("hybrid");
+  const [modeToast, setModeToast] = useState<{ text: string; allowAbort: boolean } | null>(null);
+  const [watchNotice, setWatchNotice] = useState<WatchNoticeEvent | null>(null);
+  const modeToastTimerRef = useRef<number | null>(null);
+  const watchNoticeTimerRef = useRef<number | null>(null);
   const [healthReport, setHealthReport] = useState<HealthCheckReport | null>(null);
   const [healthBusy, setHealthBusy] = useState(false);
   const [bridgeStatus, setBridgeStatus] = useState<BridgeStatusSnapshot | null>(null);
@@ -500,7 +539,31 @@ export default function App() {
         void refreshRecentHistory();
       })
     );
-    bind(ipc.onBridgeStatusChanged((snap) => setBridgeStatus(snap)));
+    bind(
+      ipc.onBridgeStatusChanged((snap) => {
+        setBridgeStatus(snap);
+        if (snap.solveMode) {
+          setSolveMode(normalizeSolveMode(snap.solveMode));
+        }
+      })
+    );
+    bind(
+      ipc.onSolveModeChanged((ev) => {
+        setSolveMode(normalizeSolveMode(ev.solveMode));
+      })
+    );
+    bind(
+      ipc.onWatchNotice((ev) => {
+        setWatchNotice(ev);
+        if (watchNoticeTimerRef.current !== null) {
+          window.clearTimeout(watchNoticeTimerRef.current);
+        }
+        watchNoticeTimerRef.current = window.setTimeout(() => {
+          watchNoticeTimerRef.current = null;
+          setWatchNotice(null);
+        }, 4500);
+      })
+    );
     bind(
       ipc.onBridgeHandshakeDone((ev) => {
         setLatestHandshake(ev);
@@ -535,6 +598,8 @@ export default function App() {
 
     return () => {
       disposed = true;
+      if (modeToastTimerRef.current !== null) window.clearTimeout(modeToastTimerRef.current);
+      if (watchNoticeTimerRef.current !== null) window.clearTimeout(watchNoticeTimerRef.current);
       stopWatch();
       unsubs.forEach((fn) => fn());
     };
@@ -574,7 +639,49 @@ export default function App() {
   const hudVisible = diag?.hud.visible ?? false;
   const enabledBanksCount = banks.filter((b) => b.enabled).length;
   const enabledQuestionsCount = banks.filter((b) => b.enabled).reduce((s, b) => s + b.totalCount, 0);
-  const totalConnected = (bridgeStatus?.onlineCount ?? 0) + (receiverStatus?.onlineClients ?? 0);
+  const extOnlineCount = bridgeStatus?.onlineCount ?? 0;
+  const extConnectionState =
+    bridgeStatus?.connectionState ||
+    (bridgeStatus?.bindError && !bridgeStatus?.running
+      ? "port_conflict"
+      : extOnlineCount > 0
+        ? "online"
+        : bridgeStatus?.running && (bridgeStatus?.pairedClients?.length ?? 0) > 0
+          ? "standby"
+          : bridgeStatus?.hasRevokedClients
+            ? "revoked"
+            : "unpaired");
+  const phoneOnlineCount = receiverStatus?.onlineClients ?? 0;
+  const effectiveSolveMode = normalizeSolveMode(bridgeStatus?.solveMode ?? solveMode);
+  const currentModeMeta = SOLVE_MODE_META[effectiveSolveMode];
+
+  const handleSwitchSolveMode = async (next: SolveMode) => {
+    setOpenPopover(null);
+    if (next === effectiveSolveMode) return;
+    setSolveMode(next);
+    if (isTauriRuntime()) {
+      try {
+        const snap = await ipc.setSolveMode(next);
+        setBridgeStatus(snap);
+      } catch (err) {
+        setDiagError(`切换识题模式失败：${String(err)}`);
+        return;
+      }
+    }
+    // 在途请求保护提示（M11 BUG-018 / AC-M11-02）
+    if (liveSolve) {
+      const allowAbort = next === "bank_only";
+      setModeToast({
+        text: `已切换为「${SOLVE_MODE_META[next].label}」，将在下一题生效`,
+        allowAbort
+      });
+      if (modeToastTimerRef.current !== null) window.clearTimeout(modeToastTimerRef.current);
+      modeToastTimerRef.current = window.setTimeout(() => {
+        modeToastTimerRef.current = null;
+        setModeToast(null);
+      }, 4000);
+    }
+  };
 
   const activePrimaryProvider = useMemo(
     () => providers.find((p) => p.id === activeRoute?.primary.providerId) ?? null,
@@ -700,7 +807,12 @@ export default function App() {
                 {group.items.map(({ key, label, icon: Icon }) => {
                   const active = nav === key;
                   const showModelPending = key === "models" && !modelReady;
-                  const showConnectOnline = key === "connect" && totalConnected > 0;
+                  const showConnectOnline =
+                    key === "connect" &&
+                    (extConnectionState === "online" ||
+                      extConnectionState === "standby" ||
+                      extConnectionState === "revoked" ||
+                      phoneOnlineCount > 0);
                   const countBadge =
                     key === "history" && totalHistoryCount > 0
                       ? String(totalHistoryCount)
@@ -746,14 +858,39 @@ export default function App() {
                           )}
                           {showConnectOnline && (
                             <span
-                              className="ml-auto flex items-center gap-1 font-mono-num text-[10.5px] font-medium"
-                              style={{ color: "var(--semantic-success)" }}
+                              className="ml-auto flex items-center gap-1 font-mono-num text-[10px] font-medium"
+                              title={`插件：${
+                                extConnectionState === "online"
+                                  ? `实时在线 (${extOnlineCount})`
+                                  : extConnectionState === "standby"
+                                    ? "已配对 · 休眠待机"
+                                    : extConnectionState === "revoked"
+                                      ? "授权已吊销"
+                                      : "未配对"
+                              } · 手机：${phoneOnlineCount > 0 ? `已连 ${phoneOnlineCount} 台` : "待扫码"}`}
                             >
                               <span
                                 className="h-1.5 w-1.5 rounded-full"
-                                style={{ background: "var(--semantic-success)" }}
+                                style={{
+                                  background:
+                                    extConnectionState === "online"
+                                      ? "var(--semantic-success)"
+                                      : extConnectionState === "standby"
+                                        ? "var(--accent-primary)"
+                                        : extConnectionState === "revoked"
+                                          ? "var(--semantic-warning)"
+                                          : "var(--border-strong)"
+                                }}
                               />
-                              <span>{totalConnected}</span>
+                              <span
+                                className="h-1.5 w-1.5 rounded-full"
+                                style={{
+                                  background:
+                                    phoneOnlineCount > 0
+                                      ? "var(--semantic-success)"
+                                      : "var(--border-strong)"
+                                }}
+                              />
                             </span>
                           )}
                           {!showModelPending && !showConnectOnline && countBadge && (
@@ -948,64 +1085,179 @@ export default function App() {
             paddingLeft: sidebarCollapsed && isMac ? "20px" : "16px"
           }}
         >
-          {/* 单元 1：合并后的「当前环境与协同微胶囊」 */}
-          <div className="relative min-w-0">
-            <button
-              type="button"
-              onClick={() => {
-                setOpenPopover((v) => (v === "env" ? null : "env"));
-                if (!modelReady && banks.length === 0) setEnvTab("models");
-                else if (enabledBanksCount > 0 && !modelReady) setEnvTab("banks");
-              }}
-              className="flex max-w-[300px] items-center gap-2 rounded-full border px-3 py-1 text-[11.5px] font-medium transition-colors"
-              style={{
-                background: anySolverReady ? "var(--bg-surface)" : "var(--semantic-warning-soft)",
-                borderColor: anySolverReady ? "var(--border-subtle)" : "transparent",
-                color: anySolverReady ? "var(--text-primary)" : "var(--semantic-warning)"
-              }}
-              title="点击快速管理生效题库、主/备模型与手机/插件协同"
-            >
-              <span
-                className="h-1.5 w-1.5 shrink-0 rounded-full"
+          {/* 左侧核心 2 胶囊：统一三模式切换 + 环境与独立插件/手机状态微胶囊 */}
+          <div className="flex min-w-0 items-center gap-2">
+            {/* 单元 1A：桌面/浮窗/插件统一三模式切换胶囊（M11 F-48） */}
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setOpenPopover((v) => (v === "mode" ? null : "mode"))}
+                className="flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-semibold transition-colors"
                 style={{
-                  background: anySolverReady ? "var(--semantic-success)" : "var(--semantic-warning)"
+                  background: currentModeMeta.bg,
+                  borderColor: "transparent",
+                  color: currentModeMeta.color
                 }}
-              />
-              <span className="truncate font-mono-num">{envSummaryText}</span>
-              {totalConnected > 0 && (
-                <span
-                  className="shrink-0 rounded-full px-1.5 py-0.5 font-mono-num text-[10px]"
-                  style={{
-                    background: "var(--semantic-success-soft)",
-                    color: "var(--semantic-success)"
-                  }}
-                >
-                  协同 {totalConnected}
-                </span>
-              )}
-              <ChevronDown size={11.5} className="shrink-0 opacity-70" />
-            </button>
-
-            {openPopover === "env" && (
-              <div
-                className="glass-popover absolute left-0 top-[38px] z-40 w-[356px] rounded-xl p-3"
-                onClick={(e) => e.stopPropagation()}
+                title="点击一步切换桌面端、浮窗与在线扩展的识题策略（仅题库 / 混合 / 纯大模型）"
               >
-                {/* 浮层内三区分段切换 */}
+                <Zap size={11.5} />
+                <span>{currentModeMeta.short}</span>
+                <ChevronDown size={11} className="opacity-75" />
+              </button>
+
+              {openPopover === "mode" && (
                 <div
-                  className="grid grid-cols-3 gap-1 rounded-lg border p-0.5"
+                  className="glass-popover absolute left-0 top-[38px] z-40 w-[288px] space-y-1.5 rounded-xl p-2.5"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center justify-between px-1 pb-1 text-[11px]" style={{ color: "var(--text-muted)" }}>
+                    <span>全局识题策略（桌面 · 浮窗 · 扩展同步）</span>
+                  </div>
+                  {(["bank_only", "hybrid", "model_only"] as SolveMode[]).map((m) => {
+                    const meta = SOLVE_MODE_META[m];
+                    const active = effectiveSolveMode === m;
+                    return (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => void handleSwitchSolveMode(m)}
+                        className="flex w-full flex-col items-start rounded-lg border px-2.5 py-2 text-left transition-colors"
+                        style={{
+                          background: active ? meta.bg : "var(--bg-surface-elevated)",
+                          borderColor: active ? meta.color : "transparent"
+                        }}
+                      >
+                        <div className="flex w-full items-center justify-between">
+                          <span
+                            className="text-[12px] font-semibold"
+                            style={{ color: active ? meta.color : "var(--text-primary)" }}
+                          >
+                            {meta.label}
+                          </span>
+                          {active && (
+                            <span
+                              className="rounded px-1.5 py-0.5 text-[9.5px] font-semibold"
+                              style={{ background: "var(--bg-surface)", color: meta.color }}
+                            >
+                              生效中
+                            </span>
+                          )}
+                        </div>
+                        <span className="mt-0.5 text-[10.5px]" style={{ color: "var(--text-secondary)" }}>
+                          {meta.desc}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* 单元 1B：合并后的「当前环境与独立插件/手机状态微胶囊」（彻底告别模糊协同 N） */}
+            <div className="relative min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenPopover((v) => (v === "env" ? null : "env"));
+                  if (!modelReady && banks.length === 0) setEnvTab("models");
+                  else if (enabledBanksCount > 0 && !modelReady) setEnvTab("banks");
+                }}
+                className="flex max-w-[340px] items-center gap-2 rounded-full border px-3 py-1 text-[11.5px] font-medium transition-colors"
+                style={{
+                  background: anySolverReady ? "var(--bg-surface)" : "var(--semantic-warning-soft)",
+                  borderColor: anySolverReady ? "var(--border-subtle)" : "transparent",
+                  color: anySolverReady ? "var(--text-primary)" : "var(--semantic-warning)"
+                }}
+                title="点击快速管理生效题库、主/备模型与手机/插件独立状态"
+              >
+                <span
+                  className="h-1.5 w-1.5 shrink-0 rounded-full"
                   style={{
-                    background: "var(--bg-surface-elevated)",
-                    borderColor: "var(--border-subtle)"
+                    background: anySolverReady ? "var(--semantic-success)" : "var(--semantic-warning)"
+                  }}
+                />
+                <span className="truncate font-mono-num">{envSummaryText}</span>
+                {/* 独立插件状态点 */}
+                <span
+                  className="hidden shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] sm:inline-flex"
+                  style={{
+                    background:
+                      extConnectionState === "online"
+                        ? "var(--semantic-success-soft)"
+                        : extConnectionState === "standby"
+                          ? "var(--accent-soft)"
+                          : extConnectionState === "revoked"
+                            ? "var(--semantic-warning-soft)"
+                            : "var(--bg-surface-elevated)",
+                    color:
+                      extConnectionState === "online"
+                        ? "var(--semantic-success)"
+                        : extConnectionState === "standby"
+                          ? "var(--accent-primary)"
+                          : extConnectionState === "revoked"
+                            ? "var(--semantic-warning)"
+                            : "var(--text-muted)"
                   }}
                 >
-                  {(
-                    [
-                      { key: "models", label: "模型与档位" },
-                      { key: "banks", label: `题库 (${enabledBanksCount}/${banks.length})` },
-                      { key: "connect", label: totalConnected > 0 ? `扫码/插件 · ${totalConnected}` : "扫码/插件" }
-                    ] as const
-                  ).map((t) => {
+                  <span
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{
+                      background:
+                        extConnectionState === "online"
+                          ? "var(--semantic-success)"
+                          : extConnectionState === "standby"
+                            ? "var(--accent-primary)"
+                            : extConnectionState === "revoked"
+                              ? "var(--semantic-warning)"
+                              : "var(--border-strong)"
+                    }}
+                  />
+                  <span>
+                    {extConnectionState === "online"
+                      ? "插件在线"
+                      : extConnectionState === "standby"
+                        ? "插件待机"
+                        : extConnectionState === "revoked"
+                          ? "插件失效"
+                          : "插件"}
+                  </span>
+                </span>
+                {/* 独立手机状态点 */}
+                {phoneOnlineCount > 0 && (
+                  <span
+                    className="hidden shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 font-mono-num text-[10px] md:inline-flex"
+                    style={{
+                      background: "var(--semantic-success-soft)",
+                      color: "var(--semantic-success)"
+                    }}
+                  >
+                    <Smartphone size={10} />
+                    <span>{phoneOnlineCount}</span>
+                  </span>
+                )}
+                <ChevronDown size={11.5} className="shrink-0 opacity-70" />
+              </button>
+
+              {openPopover === "env" && (
+                <div
+                  className="glass-popover absolute left-0 top-[38px] z-40 w-[356px] rounded-xl p-3"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {/* 浮层内三区分段切换 */}
+                  <div
+                    className="grid grid-cols-3 gap-1 rounded-lg border p-0.5"
+                    style={{
+                      background: "var(--bg-surface-elevated)",
+                      borderColor: "var(--border-subtle)"
+                    }}
+                  >
+                    {(
+                      [
+                        { key: "models", label: "模型与档位" },
+                        { key: "banks", label: `题库 (${enabledBanksCount}/${banks.length})` },
+                        { key: "connect", label: "插件与手机" }
+                      ] as const
+                    ).map((t) => {
                     const active = envTab === t.key;
                     return (
                       <button
@@ -1309,17 +1561,25 @@ export default function App() {
                           className="font-mono-num"
                           style={{
                             color:
-                              (bridgeStatus?.onlineCount ?? 0) > 0
+                              extConnectionState === "online"
                                 ? "var(--semantic-success)"
-                                : "var(--text-muted)"
+                                : extConnectionState === "standby"
+                                  ? "var(--accent-primary)"
+                                  : extConnectionState === "revoked"
+                                    ? "var(--semantic-warning)"
+                                    : "var(--text-muted)"
                           }}
                         >
-                          {(bridgeStatus?.onlineCount ?? 0) > 0
-                            ? `在线 ${bridgeStatus?.onlineCount} (v${bridgeStatus?.configVersion ?? 1})`
-                            : "未连接"}
+                          {extConnectionState === "online"
+                            ? `实时在线 (${extOnlineCount} · v${bridgeStatus?.configVersion ?? 1})`
+                            : extConnectionState === "standby"
+                              ? `已配对 · 休眠待机 (v${bridgeStatus?.configVersion ?? 1})`
+                              : extConnectionState === "revoked"
+                                ? "授权已吊销"
+                                : "尚未配对"}
                         </span>
                       </span>
-                      {(bridgeStatus?.onlineCount ?? 0) > 0 ? (
+                      {extConnectionState === "online" || extConnectionState === "standby" ? (
                         <button
                           type="button"
                           onClick={() => {
@@ -1333,7 +1593,7 @@ export default function App() {
                           style={{ background: "var(--accent-soft)", color: "var(--accent-primary)" }}
                         >
                           <RefreshCw size={11} />
-                          <span>立即同步</span>
+                          <span>{extConnectionState === "online" ? "立即同步" : "检测唤醒"}</span>
                         </button>
                       ) : (
                         <button
@@ -1355,6 +1615,7 @@ export default function App() {
                 )}
               </div>
             )}
+            </div>
           </div>
 
           {/* 右侧 3 个精简动作：体检 + 浮窗 + 唯一单色主行动胶囊（框选识题 ▾） */}
@@ -1656,6 +1917,45 @@ export default function App() {
             </div>
           )}
 
+          {/* 在途模式切换保护轻提示（M11 BUG-018 / AC-M11-02） */}
+          {modeToast && (
+            <div
+              className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-[12px]"
+              style={{
+                background: "var(--accent-soft)",
+                borderColor: "transparent",
+                color: "var(--accent-primary)"
+              }}
+            >
+              <span>{modeToast.text}</span>
+              <div className="flex items-center gap-2">
+                {modeToast.allowAbort && liveSolve && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleCancelSolve();
+                      setModeToast(null);
+                    }}
+                    className="rounded-md px-2 py-0.5 text-[11px] font-semibold"
+                    style={{
+                      background: "var(--semantic-danger-soft)",
+                      color: "var(--semantic-danger)"
+                    }}
+                  >
+                    立即中止当前请求
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setModeToast(null)}
+                  className="text-[11px] opacity-80 hover:opacity-100"
+                >
+                  关闭
+                </button>
+              </div>
+            </div>
+          )}
+
           {nav === "workspace" && (
             <WorkspacePage
               diag={diag}
@@ -1663,9 +1963,13 @@ export default function App() {
               providers={providers}
               activeRoute={activeRoute}
               watchState={watchState}
+              solveMode={effectiveSolveMode}
+              watchNotice={watchNotice}
+              extConnectionState={extConnectionState}
               recentRecords={recentRecords}
               totalHistoryCount={totalHistoryCount}
               liveSolve={liveSolve}
+              onSwitchSolveMode={handleSwitchSolveMode}
               onTriggerCrop={handleTriggerCrop}
               onTriggerQuickSolve={handleTriggerQuickSolve}
               onTriggerSampleSolve={handleTriggerSampleSolve}
@@ -1684,6 +1988,7 @@ export default function App() {
               banks={banks}
               providers={providers}
               refreshSignal={historyRefreshSignal}
+              latestRecordId={recentRecords[0]?.id || ""}
               initialRecordId={focusedHistoryId}
               onNavigate={(target) => setNav(target)}
               onSeedMockBank={handleSeedMockBank}

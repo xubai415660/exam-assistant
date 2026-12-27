@@ -18,13 +18,16 @@ use crate::solve::history::{
     finalize_solve_record, get_solve_record_detail, insert_pending_solve_record,
     FinalizeSolveUpdate, PendingSolveInsert, SolveRecordSummary,
 };
+use crate::bridge::normalize_solve_mode;
 use crate::solve::layout::{
-    build_solve_prompts, extract_questions_from_ocr, merge_partial_bank_and_model,
-    parse_answer_summary, BankHitRecord,
+    build_solve_prompts, extract_questions_from_ocr, has_exam_question_signal,
+    is_invalid_or_non_question_answer, merge_partial_bank_and_model, normalize_stem_prefix_40,
+    normalize_truncated_answer, parse_answer_summary, stem_prefix_similarity, BankHitRecord,
 };
 use crate::window::{show_hud, WindowController};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -140,10 +143,65 @@ impl AutoWatchTracker {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// 在统一全局物理像素坐标系下计算监控区与客户端遮挡窗口的最大交集占比（0.0..=1.0），避免混合 DPI 偏移（BUG-016）
+pub fn compute_overlap_ratio(watch_rect: &ScreenRect, blocker_rects: &[ScreenRect]) -> f64 {
+    let area = watch_rect.width.max(0.0) * watch_rect.height.max(0.0);
+    if area <= 1.0 {
+        return 0.0;
+    }
+    let wx2 = watch_rect.x + watch_rect.width;
+    let wy2 = watch_rect.y + watch_rect.height;
+    let mut max_ratio = 0.0_f64;
+    for b in blocker_rects {
+        let bx2 = b.x + b.width;
+        let by2 = b.y + b.height;
+        let ix = (wx2.min(bx2) - watch_rect.x.max(b.x)).max(0.0);
+        let iy = (wy2.min(by2) - watch_rect.y.max(b.y)).max(0.0);
+        let ratio = (ix * iy) / area;
+        if ratio > max_ratio {
+            max_ratio = ratio;
+        }
+    }
+    max_ratio
+}
+
+fn collect_app_window_rects(app: &AppHandle) -> Vec<ScreenRect> {
+    let mut rects = Vec::new();
+    for label in ["main", "hud"] {
+        if let Some(win) = app.get_webview_window(label) {
+            let visible = win.is_visible().unwrap_or(false);
+            let minimized = win.is_minimized().unwrap_or(false);
+            if !visible || minimized {
+                continue;
+            }
+            if let (Ok(pos), Ok(size)) = (win.outer_position(), win.outer_size()) {
+                rects.push(ScreenRect {
+                    x: pos.x as f64,
+                    y: pos.y as f64,
+                    width: size.width as f64,
+                    height: size.height as f64,
+                });
+            }
+        }
+    }
+    rects
+}
+
 #[derive(Debug, Clone)]
 pub struct SolveRunOptions {
     pub trigger_source: String,
+    pub solve_mode: String,
     pub force_model: bool,
+    pub is_auto: bool,
     pub provider_id_override: Option<String>,
     pub model_id_override: Option<String>,
     pub effort_override: Option<String>,
@@ -153,11 +211,22 @@ impl Default for SolveRunOptions {
     fn default() -> Self {
         Self {
             trigger_source: "crop".to_string(),
+            solve_mode: "hybrid".to_string(),
             force_model: false,
+            is_auto: false,
             provider_id_override: None,
             model_id_override: None,
             effort_override: None,
         }
+    }
+}
+
+impl SolveRunOptions {
+    pub fn effective_solve_mode(&self) -> &'static str {
+        if self.force_model {
+            return "model_only";
+        }
+        normalize_solve_mode(&self.solve_mode)
     }
 }
 
@@ -167,6 +236,7 @@ pub enum PipelineEvent {
     Chunk(SolveChunkEvent),
     Done(Box<SolveDoneEvent>),
     Error(SolveErrorEvent),
+    Skipped { request_id: u64, reason: String },
 }
 
 struct ActiveTaskHandle {
@@ -175,14 +245,20 @@ struct ActiveTaskHandle {
     is_auto: bool,
 }
 
+const SESSION_CACHE_CAPACITY: usize = 20;
+const SESSION_CACHE_TTL_MS: i64 = 5 * 60 * 1000;
+
 #[derive(Clone)]
-struct SessionCacheEntry {
-    dhash: String,
-    config_version: i64,
-    bank_question_count: usize,
-    force_model: bool,
-    record: SolveRecordSummary,
-    hud_payload: HudDisplayPayload,
+pub struct SessionCacheEntry {
+    pub dhash: String,
+    pub stem_prefix_40: String,
+    pub config_version: i64,
+    pub banks_version: i64,
+    pub bank_question_count: usize,
+    pub solve_mode: String,
+    pub created_at_ms: i64,
+    pub record: SolveRecordSummary,
+    pub hud_payload: HudDisplayPayload,
 }
 
 pub struct SolveService {
@@ -193,7 +269,7 @@ pub struct SolveService {
     watch_paused_by_boss: AtomicBool,
     watch_region: Mutex<Option<CaptureRegion>>,
     watch_stop_tx: Mutex<Option<watch::Sender<bool>>>,
-    session_cache: Mutex<Option<SessionCacheEntry>>,
+    session_cache: Mutex<VecDeque<SessionCacheEntry>>,
 }
 
 impl SolveService {
@@ -212,8 +288,12 @@ impl SolveService {
             watch_paused_by_boss: AtomicBool::new(false),
             watch_region: Mutex::new(saved_region),
             watch_stop_tx: Mutex::new(None),
-            session_cache: Mutex::new(None),
+            session_cache: Mutex::new(VecDeque::with_capacity(SESSION_CACHE_CAPACITY)),
         }
+    }
+
+    pub fn has_active_task(&self) -> bool {
+        self.active_task.lock().unwrap().is_some()
     }
 
     pub fn next_request_id(&self) -> u64 {
@@ -305,7 +385,7 @@ impl SolveService {
             let _ = self.set_watch_enabled(app, false);
         }
         *self.watch_region.lock().unwrap() = region;
-        *self.session_cache.lock().unwrap() = None;
+        self.session_cache.lock().unwrap().clear();
         let snap = self.get_watch_state();
         let _ = app.emit("watch:state", &snap);
         Ok(snap)
@@ -349,6 +429,7 @@ impl SolveService {
             tauri::async_runtime::spawn(async move {
                 let mut tracker = AutoWatchTracker::default();
                 let started_at = Instant::now();
+                let mut last_occluded_notice_ms: i64 = -10_000;
 
                 loop {
                     tokio::select! {
@@ -369,6 +450,40 @@ impl SolveService {
                     };
                     let monitors = list_monitors(&app_clone).unwrap_or_default();
                     let region = calibrate_region(&raw_region, &monitors);
+
+                    // M11 BUG-016 自窗遮挡守卫：统一使用全局物理像素坐标，主窗或浮窗重叠监控区 > 15% 时跳过抓取，0 模型调用
+                    let watch_rect = ScreenRect {
+                        x: region.physical_rect.x as f64,
+                        y: region.physical_rect.y as f64,
+                        width: region.physical_rect.width as f64,
+                        height: region.physical_rect.height as f64,
+                    };
+                    let blockers = collect_app_window_rects(&app_clone);
+                    let overlap = compute_overlap_ratio(&watch_rect, &blockers);
+                    let now_ms = started_at.elapsed().as_millis() as i64;
+                    if overlap > 0.15 {
+                        if now_ms - last_occluded_notice_ms >= 4000 {
+                            last_occluded_notice_ms = now_ms;
+                            let msg = "监控区被客户端窗口遮挡，已暂停抓取";
+                            let _ = app_clone.emit(
+                                "watch:notice",
+                                serde_json::json!({
+                                    "kind": "occluded",
+                                    "message": msg,
+                                    "timestamp": Utc::now().timestamp_millis(),
+                                }),
+                            );
+                            let _ = app_clone.emit(
+                                "lucid:hud-notice",
+                                serde_json::json!({
+                                    "kind": "occluded",
+                                    "message": msg,
+                                    "timestamp": Utc::now().timestamp_millis(),
+                                }),
+                            );
+                        }
+                        continue;
+                    }
 
                     let cap_res = tokio::task::spawn_blocking(move || {
                         capture_region_png(&region)
@@ -395,6 +510,7 @@ impl SolveService {
                             None,
                             None,
                             None,
+                            None,
                             true,
                         );
                     }
@@ -411,38 +527,106 @@ impl SolveService {
         &self,
         dhash: &str,
         config_version: i64,
+        banks_version: i64,
         bank_question_count: usize,
-        force_model: bool,
+        solve_mode: &str,
     ) -> Option<(SolveRecordSummary, HudDisplayPayload)> {
-        let guard = self.session_cache.lock().unwrap();
-        let entry = guard.as_ref()?;
-        if entry.config_version == config_version
-            && entry.bank_question_count == bank_question_count
-            && entry.force_model == force_model
-            && dhash_distance(&entry.dhash, dhash) <= 1
-        {
-            return Some((entry.record.clone(), entry.hud_payload.clone()));
-        }
-        None
+        self.try_session_cache_at(
+            dhash,
+            "",
+            config_version,
+            banks_version,
+            bank_question_count,
+            solve_mode,
+            Utc::now().timestamp_millis(),
+        )
     }
 
+    /// 20 槽 LRU 滑动窗口查询：支持像素 dHash（<=4）或归一化题干前 40 字语义相似度（>=0.90）
+    #[allow(clippy::too_many_arguments)]
+    pub fn try_session_cache_at(
+        &self,
+        dhash: &str,
+        stem_text: &str,
+        config_version: i64,
+        banks_version: i64,
+        bank_question_count: usize,
+        solve_mode: &str,
+        now_ms: i64,
+    ) -> Option<(SolveRecordSummary, HudDisplayPayload)> {
+        let normalized_mode = normalize_solve_mode(solve_mode);
+        let stem_prefix = normalize_stem_prefix_40(stem_text);
+        let has_stem = stem_prefix.chars().count() >= 8;
+        let mut guard = self.session_cache.lock().unwrap();
+        // 清理 5 分钟过期条目
+        guard.retain(|e| now_ms.saturating_sub(e.created_at_ms) <= SESSION_CACHE_TTL_MS);
+
+        let found_idx = guard.iter().position(|entry| {
+            if entry.config_version != config_version
+                || entry.banks_version != banks_version
+                || entry.bank_question_count != bank_question_count
+                || entry.solve_mode != normalized_mode
+            {
+                return false;
+            }
+            if !dhash.is_empty() && dhash_distance(&entry.dhash, dhash) <= 4 {
+                return true;
+            }
+            if has_stem
+                && entry.stem_prefix_40.chars().count() >= 8
+                && stem_prefix_similarity(&entry.stem_prefix_40, &stem_prefix) >= 0.90
+            {
+                return true;
+            }
+            false
+        })?;
+
+        let entry = guard.remove(found_idx)?;
+        let mut hud = entry.hud_payload.clone();
+        if !hud.source_label.contains("复用近期") {
+            hud.source_label = "复用近期 · 0 Token".to_string();
+        }
+        let rec = entry.record.clone();
+        guard.push_front(entry);
+        Some((rec, hud))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn save_session_cache(
         &self,
         dhash: String,
         config_version: i64,
+        banks_version: i64,
         bank_question_count: usize,
-        force_model: bool,
+        solve_mode: &str,
         record: SolveRecordSummary,
         hud_payload: HudDisplayPayload,
     ) {
-        *self.session_cache.lock().unwrap() = Some(SessionCacheEntry {
+        // 无效/失败/未命中结果不进入复用缓存
+        if matches!(
+            record.result_source.as_str(),
+            "error" | "miss" | "invalid"
+        ) || record.status != "done"
+        {
+            return;
+        }
+        let stem_prefix_40 = normalize_stem_prefix_40(&record.question_text);
+        let entry = SessionCacheEntry {
             dhash,
+            stem_prefix_40,
             config_version,
+            banks_version,
             bank_question_count,
-            force_model,
+            solve_mode: normalize_solve_mode(solve_mode).to_string(),
+            created_at_ms: Utc::now().timestamp_millis(),
             record,
             hud_payload,
-        });
+        };
+        let mut guard = self.session_cache.lock().unwrap();
+        guard.push_front(entry);
+        while guard.len() > SESSION_CACHE_CAPACITY {
+            guard.pop_back();
+        }
     }
 }
 
@@ -453,6 +637,8 @@ pub fn build_hud_payload_from_summary(
     let source_label = match summary.result_source.as_str() {
         "bank" => "本地题库 · 0 Token".to_string(),
         "hybrid" => format!("题库+模型 · {}", summary.display_model),
+        "miss" => "仅题库未命中 · 0 Token".to_string(),
+        "invalid" => "无有效考题".to_string(),
         "error" => "识题失败".to_string(),
         _ => {
             if summary.used_backup {
@@ -465,7 +651,9 @@ pub fn build_hud_payload_from_summary(
     HudDisplayPayload {
         request_id: Some(request_id),
         record_id: Some(summary.id.clone()),
-        status: if summary.status == "error" {
+        status: if matches!(summary.result_source.as_str(), "error" | "miss" | "invalid")
+            || summary.status == "error"
+        {
             "error".to_string()
         } else {
             "done".to_string()
@@ -520,23 +708,27 @@ where
     F: FnMut(PipelineEvent),
 {
     let started_at = Instant::now();
+    let effective_mode = opts.effective_solve_mode();
+    let is_bank_only = effective_mode == "bank_only";
+    let is_model_only = effective_mode == "model_only";
     let record_id = uuid::Uuid::new_v4().to_string();
 
-    insert_pending_solve_record(
-        db,
-        &PendingSolveInsert {
-            id: record_id.clone(),
-            trigger_source: opts.trigger_source.clone(),
-            layout: "single".to_string(),
-            screenshot_path: Some(captured.screenshot_rel_path.clone()),
-            thumb_path: Some(captured.thumb_rel_path.clone()),
-            image_dhash: Some(captured.dhash.clone()),
-            ocr_text: String::new(),
-        },
-    )?;
-
     if *cancel_rx.borrow() {
-        mark_cancelled(db, &record_id, started_at.elapsed().as_millis() as i64);
+        if !opts.is_auto {
+            insert_pending_solve_record(
+                db,
+                &PendingSolveInsert {
+                    id: record_id.clone(),
+                    trigger_source: opts.trigger_source.clone(),
+                    layout: "single".to_string(),
+                    screenshot_path: Some(captured.screenshot_rel_path.clone()),
+                    thumb_path: Some(captured.thumb_rel_path.clone()),
+                    image_dhash: Some(captured.dhash.clone()),
+                    ocr_text: String::new(),
+                },
+            )?;
+            mark_cancelled(db, &record_id, started_at.elapsed().as_millis() as i64);
+        }
         return Err("识题已取消".into());
     }
 
@@ -544,22 +736,31 @@ where
     let mut bank_hits: Vec<BankHitRecord> = Vec::new();
     let mut missed_numbers: Vec<i32> = Vec::new();
     let mut conflict_notes: Vec<String> = Vec::new();
-    let mut extracted_count = 0usize;
     let mut fallback_prompt = String::new();
     let mut fallback_options: Vec<String> = Vec::new();
 
-    // ========== Stage 2: 本地 OCR + 本地题库高速严格匹配 ==========
-    if !opts.force_model && bank_svc.indexed_question_count() > 0 {
+    // 是否需要先跑本地 OCR：非纯模型（且有题库或 bank_only）或自动监测低信息量门禁
+    let need_ocr = (!is_model_only && (is_bank_only || bank_svc.indexed_question_count() > 0))
+        || opts.is_auto;
+
+    let mut ocr_lines: Vec<OcrLine> = Vec::new();
+    if need_ocr {
         emit(PipelineEvent::Status(SolveStatusEvent {
             request_id,
             stage: "ocr_bank".to_string(),
-            message: "本地 OCR 拆题并检索启用题库…".to_string(),
+            message: if is_bank_only {
+                "仅题库模式 · 本地 OCR 拆题与严检匹配…".to_string()
+            } else if opts.is_auto && is_model_only {
+                "自动监测 · 校验监控区考题特征…".to_string()
+            } else {
+                "本地 OCR 拆题并检索启用题库…".to_string()
+            },
             trigger_source: opts.trigger_source.clone(),
             model: "本地题库".to_string(),
             is_backup: false,
         }));
 
-        let ocr_lines: Vec<OcrLine> = if let Some(lines) = ocr_override {
+        ocr_lines = if let Some(lines) = ocr_override {
             lines
         } else {
             let png_for_ocr = captured.raw_png_bytes.clone();
@@ -570,7 +771,6 @@ where
         };
 
         if *cancel_rx.borrow() {
-            mark_cancelled(db, &record_id, started_at.elapsed().as_millis() as i64);
             return Err("识题已取消".into());
         }
 
@@ -579,14 +779,50 @@ where
             .map(|l| l.text.as_str())
             .collect::<Vec<_>>()
             .join("\n");
+    }
 
-        let questions = extract_questions_from_ocr(&ocr_lines);
-        extracted_count = questions.len();
-        if let Some(first_q) = questions.first() {
-            fallback_prompt = first_q.stem.clone();
-            fallback_options = first_q.options.iter().map(|o| o.text.clone()).collect();
-        }
+    let questions = if !ocr_lines.is_empty() {
+        extract_questions_from_ocr(&ocr_lines)
+    } else {
+        Vec::new()
+    };
+    let extracted_count = questions.len();
+    if let Some(first_q) = questions.first() {
+        fallback_prompt = first_q.stem.clone();
+        fallback_options = first_q.options.iter().map(|o| o.text.clone()).collect();
+    }
 
+    // M11 BUG-016 自动监测非考题低信息量门禁：无考题特征直接静默跳过（0 Token、不写脏历史）
+    let extracted_with_options = questions.iter().filter(|q| q.options.len() >= 2).count();
+    if opts.is_auto && !has_exam_question_signal(&ocr_text, extracted_with_options) {
+        purge_capture_files_only(app_data_dir, &captured);
+        emit(PipelineEvent::Skipped {
+            request_id,
+            reason: "监控区未检测到有效考题内容，已跳过本次自动识别".to_string(),
+        });
+        return Err("auto_watch_skipped_non_question".into());
+    }
+
+    insert_pending_solve_record(
+        db,
+        &PendingSolveInsert {
+            id: record_id.clone(),
+            trigger_source: opts.trigger_source.clone(),
+            layout: "single".to_string(),
+            screenshot_path: Some(captured.screenshot_rel_path.clone()),
+            thumb_path: Some(captured.thumb_rel_path.clone()),
+            image_dhash: Some(captured.dhash.clone()),
+            ocr_text: ocr_text.clone(),
+        },
+    )?;
+
+    if *cancel_rx.borrow() {
+        mark_cancelled(db, &record_id, started_at.elapsed().as_millis() as i64);
+        return Err("识题已取消".into());
+    }
+
+    // ========== Stage 2: 本地题库高速严格匹配 ==========
+    if !is_model_only && bank_svc.indexed_question_count() > 0 {
         for (idx, q) in questions.iter().enumerate() {
             let page_no = q.page_number.unwrap_or((idx + 1) as i32);
             match bank_svc.match_live(
@@ -633,7 +869,12 @@ where
                         .collect::<Vec<_>>()
                         .join(" vs ");
                     conflict_notes.push(format!(
-                        "第{page_no}题存在多题库答案冲突（{banks_str}），已自动交由视觉模型复核"
+                        "第{page_no}题存在多题库答案冲突（{banks_str}）{}",
+                        if is_bank_only {
+                            "，仅题库模式已拒绝盲猜"
+                        } else {
+                            "，已自动交由视觉模型复核"
+                        }
                     ));
                 }
                 _ => {
@@ -736,6 +977,61 @@ where
             emit(PipelineEvent::Done(Box::new(done.clone())));
             return Ok(done);
         }
+    }
+
+    // M11 BUG-018：bank_only 模式严禁发起任何外部大模型请求，直接返回结构化未命中诊断（0 Token）
+    if is_bank_only {
+        let total_ms = started_at.elapsed().as_millis() as i64;
+        let has_enabled_banks = bank_svc.indexed_question_count() > 0;
+        let miss_reason = if !has_enabled_banks {
+            "当前处于「仅题库模式」，尚未启用任何本地题库。请先在题库中心启用题库，或点击「本次改用模型补答」。".to_string()
+        } else if ocr_text.trim().is_empty() {
+            "仅题库模式未命中：未能从当前截图中提取到清晰文字，请调整选区或点击「本次改用模型补答」。".to_string()
+        } else if !conflict_notes.is_empty() {
+            conflict_notes.join("\n")
+        } else if !bank_hits.is_empty() {
+            format!(
+                "仅题库模式部分命中（命中 {}/{} 题，其余未在题库中找到）；已按策略拦截模型调用，可点击「本次改用模型补答」。",
+                bank_hits.len(),
+                extracted_count
+            )
+        } else {
+            "仅题库模式未命中：启用题库中未找到严格匹配的题干与选项（0 次模型调用）。可点击「本次改用模型补答」。".to_string()
+        };
+        let q_text = if !fallback_prompt.is_empty() {
+            format_question_block(&fallback_prompt, &fallback_options)
+        } else {
+            ocr_text.clone()
+        };
+        finalize_solve_record(
+            db,
+            &FinalizeSolveUpdate {
+                id: record_id.clone(),
+                layout: if extracted_count > 1 { "multi" } else { "single" }.to_string(),
+                result_source: "miss".to_string(),
+                status: "done".to_string(),
+                ocr_text,
+                qtype: "仅题库未命中".to_string(),
+                question_text: q_text,
+                options: fallback_options,
+                answer: String::new(),
+                reason: miss_reason,
+                raw_output: String::new(),
+                bank_hits,
+                display_model: "本地题库".to_string(),
+                used_backup: false,
+                total_duration_ms: total_ms,
+            },
+        )?;
+        let detail = get_solve_record_detail(db, app_data_dir, &record_id)?;
+        let hud_payload = build_hud_payload_from_summary(request_id, &detail.summary);
+        let done = SolveDoneEvent {
+            request_id,
+            record: detail.summary,
+            hud_payload,
+        };
+        emit(PipelineEvent::Done(Box::new(done.clone())));
+        return Ok(done);
     }
 
     // ========== Stage 3: VLM 流式识图兜底 / 多题混合补齐 ==========
@@ -917,7 +1213,19 @@ where
                 ocr_text.clone()
             };
 
-            let result_source = if is_partial_hybrid { "hybrid" } else { "model" };
+            let normalized_answer = normalize_truncated_answer(&final_summary.answer);
+            let is_invalid = !is_partial_hybrid
+                && is_invalid_or_non_question_answer(&normalized_answer, &final_reason);
+            let result_source = if is_invalid {
+                "invalid"
+            } else if is_partial_hybrid {
+                "hybrid"
+            } else {
+                "model"
+            };
+            if is_invalid && final_reason.trim().is_empty() {
+                final_reason = normalized_answer.clone();
+            }
             let display_model = if is_partial_hybrid {
                 format!("题库+{}", model_res.model_id)
             } else {
@@ -938,10 +1246,14 @@ where
                     result_source: result_source.to_string(),
                     status: "done".to_string(),
                     ocr_text,
-                    qtype: final_summary.qtype,
+                    qtype: if is_invalid {
+                        "无有效考题".to_string()
+                    } else {
+                        final_summary.qtype
+                    },
                     question_text: final_question,
                     options: fallback_options,
-                    answer: final_summary.answer,
+                    answer: normalized_answer,
                     reason: final_reason,
                     raw_output: model_res.content,
                     bank_hits,
@@ -993,6 +1305,19 @@ where
                 record_id: Some(record_id),
             }));
             Err(err_msg)
+        }
+    }
+}
+
+fn purge_capture_files_only(app_data_dir: &Path, captured: &ProcessedCapture) {
+    if !captured.screenshot_rel_path.is_empty() {
+        if let Ok(p) = resolve_safe_capture_path(app_data_dir, &captured.screenshot_rel_path) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+    if !captured.thumb_rel_path.is_empty() {
+        if let Ok(p) = resolve_safe_capture_path(app_data_dir, &captured.thumb_rel_path) {
+            let _ = std::fs::remove_file(p);
         }
     }
 }
@@ -1079,7 +1404,29 @@ fn emit_pipeline_event_to_app(app: &AppHandle, solve_svc: &SolveService, ev: Pip
             if !solve_svc.is_latest(d.request_id) {
                 return;
             }
+            let is_non_valid = matches!(
+                d.record.result_source.as_str(),
+                "miss" | "invalid" | "error"
+            );
             let _ = app.emit("solve:done", d.as_ref());
+            if is_non_valid {
+                // 无效/未命中结果绝不覆写防录屏浮窗已有有效答案，仅发轻提示（BUG-022 / BUG-023）
+                let hint = if !d.record.reason.trim().is_empty() {
+                    d.record.reason.clone()
+                } else {
+                    d.hud_payload.answer.clone()
+                };
+                let _ = app.emit(
+                    "lucid:hud-notice",
+                    serde_json::json!({
+                        "kind": d.record.result_source,
+                        "recordId": d.record.id,
+                        "message": hint,
+                        "timestamp": d.record.created_at,
+                    }),
+                );
+                return;
+            }
             let _ = app.emit("lucid:hud-payload", &d.hud_payload);
             if let Some(bridge) = app.try_state::<crate::bridge::BridgeService>() {
                 let rec = &d.record;
@@ -1126,41 +1473,63 @@ fn emit_pipeline_event_to_app(app: &AppHandle, solve_svc: &SolveService, ev: Pip
                 });
             }
         }
+        PipelineEvent::Skipped { request_id, reason } => {
+            if !solve_svc.is_latest(request_id) {
+                return;
+            }
+            let _ = app.emit(
+                "watch:notice",
+                serde_json::json!({
+                    "kind": "skipped",
+                    "message": reason,
+                    "timestamp": Utc::now().timestamp_millis(),
+                }),
+            );
+            let _ = app.emit(
+                "lucid:hud-notice",
+                serde_json::json!({
+                    "kind": "skipped",
+                    "message": reason,
+                    "timestamp": Utc::now().timestamp_millis(),
+                }),
+            );
+        }
         PipelineEvent::Error(e) => {
             if !solve_svc.is_latest(e.request_id) {
                 return;
             }
             let _ = app.emit("solve:error", &e);
-            let err_hud = HudDisplayPayload {
-                request_id: Some(e.request_id),
-                record_id: e.record_id.clone(),
-                status: "error".to_string(),
-                answer: "识题失败".to_string(),
-                qtype: "异常".to_string(),
-                source_label: "错误".to_string(),
-                model: String::new(),
-                reason: e.error.clone(),
-                question: String::new(),
-                latency_ms: 0,
-                timestamp: Utc::now().timestamp_millis(),
-                used_backup: Some(false),
-            };
-            let _ = app.emit("lucid:hud-payload", &err_hud);
-            if let Some(receiver) =
-                app.try_state::<std::sync::Arc<crate::receiver::ReceiverService>>()
-            {
-                receiver.publish_answer(crate::receiver::IncomingAnswerPayload {
-                    status: Some("error".to_string()),
-                    answer: Some("识题失败".to_string()),
-                    qtype: Some("异常".to_string()),
-                    reason: Some(e.error.clone()),
-                    timestamp: Some(err_hud.timestamp),
-                    request_id: Some(format!("desk-{}", e.request_id)),
-                    ..Default::default()
-                });
-            }
+            // 与无效/未命中记录保持一致：错误事件绝不覆写防录屏浮窗已有有效答案或冲刷手机端，仅发轻提示（BUG-022 / BUG-023）
+            let _ = app.emit(
+                "lucid:hud-notice",
+                serde_json::json!({
+                    "kind": "error",
+                    "recordId": e.record_id,
+                    "message": e.error,
+                    "timestamp": Utc::now().timestamp_millis(),
+                }),
+            );
         }
     }
+}
+
+fn resolve_effective_solve_mode(
+    app: &AppHandle,
+    force_model: bool,
+    solve_mode_override: Option<&str>,
+) -> String {
+    if force_model {
+        return "model_only".to_string();
+    }
+    if let Some(ov) = solve_mode_override {
+        if !ov.trim().is_empty() {
+            return normalize_solve_mode(ov).to_string();
+        }
+    }
+    if let Some(bridge) = app.try_state::<crate::bridge::BridgeService>() {
+        return normalize_solve_mode(&bridge.get_solve_mode()).to_string();
+    }
+    "hybrid".to_string()
 }
 
 /// 公共触发入口：支持 crop / region / fullscreen / sample
@@ -1170,9 +1539,12 @@ pub fn trigger_solve_async(
     explicit_region: Option<CaptureRegion>,
     force_model: bool,
     sample_text: Option<String>,
+    solve_mode_override: Option<String>,
 ) -> Result<u64, String> {
     let solve_svc = app.state::<SolveService>();
     let is_auto = mode == "auto_watch";
+    let effective_solve_mode =
+        resolve_effective_solve_mode(app, force_model, solve_mode_override.as_deref());
 
     // 若为演示题图模式，直接生成离屏 PNG 跳过系统录屏权限
     if mode == "sample" {
@@ -1195,6 +1567,7 @@ pub fn trigger_solve_async(
             raw_png,
             "crop",
             force_model,
+            Some(effective_solve_mode),
             None,
             None,
             None,
@@ -1301,12 +1674,18 @@ pub fn trigger_solve_async(
             return;
         }
 
-        // 命中会话缓存（同一画面且配置与题库未变化，非强制模型）
+        // 命中 20 槽滑动窗口会话缓存（像素 dHash <= 4 且配置/题库版本/题目数/模式未变化）
         let cfg_ver = get_config_version(&db);
+        let banks_ver = crate::bridge::get_banks_version(&db);
         let bank_cnt = bank_svc.indexed_question_count();
-        if let Some((cached_rec, mut cached_hud)) =
-            solve_svc.try_session_cache(&captured.dhash, cfg_ver, bank_cnt, force_model)
-        {
+        if let Some((cached_rec, mut cached_hud)) = solve_svc.try_session_cache(
+            &captured.dhash,
+            cfg_ver,
+            banks_ver,
+            bank_cnt,
+            &effective_solve_mode,
+        ) {
+            purge_capture_files_only(&solve_svc.app_data_dir, &captured);
             cached_hud.request_id = Some(request_id);
             emit_pipeline_event_to_app(
                 &app_clone,
@@ -1334,7 +1713,9 @@ pub fn trigger_solve_async(
             None,
             SolveRunOptions {
                 trigger_source: effective_source,
+                solve_mode: effective_solve_mode.clone(),
                 force_model,
+                is_auto,
                 provider_id_override: None,
                 model_id_override: None,
                 effort_override: None,
@@ -1348,8 +1729,9 @@ pub fn trigger_solve_async(
             solve_svc.save_session_cache(
                 dhash_for_cache,
                 cfg_ver,
+                banks_ver,
                 bank_cnt,
-                force_model,
+                &effective_solve_mode,
                 done.record,
                 done.hud_payload,
             );
@@ -1366,12 +1748,15 @@ pub fn trigger_solve_with_bytes(
     raw_bytes: Vec<u8>,
     trigger_source: &str,
     force_model: bool,
+    solve_mode_override: Option<String>,
     provider_id_override: Option<String>,
     model_id_override: Option<String>,
     effort_override: Option<String>,
     is_auto: bool,
 ) -> Result<u64, String> {
     let solve_svc = app.state::<SolveService>();
+    let effective_solve_mode =
+        resolve_effective_solve_mode(app, force_model, solve_mode_override.as_deref());
     let (request_id, mut cancel_rx) = solve_svc.begin_task(is_auto);
     let win_ctrl = app.state::<WindowController>();
     let _ = show_hud(app, &win_ctrl);
@@ -1437,7 +1822,96 @@ pub fn trigger_solve_with_bytes(
             }
         };
 
-        let _ = execute_pipeline_core(
+        if *cancel_rx.borrow() {
+            purge_capture_files_only(&solve_svc.app_data_dir, &captured);
+            solve_svc.clear_task_if_matches(request_id);
+            return;
+        }
+
+        // 自动监测与常规字节流同样接入 20 槽像素 + 题干语义去重缓存（BUG-016）
+        let cfg_ver = get_config_version(&db);
+        let banks_ver = crate::bridge::get_banks_version(&db);
+        let bank_cnt = bank_svc.indexed_question_count();
+        let allow_cache = src != "retry"
+            && provider_id_override.is_none()
+            && model_id_override.is_none()
+            && effort_override.is_none();
+
+        if allow_cache {
+            if let Some((cached_rec, mut cached_hud)) = solve_svc.try_session_cache(
+                &captured.dhash,
+                cfg_ver,
+                banks_ver,
+                bank_cnt,
+                &effective_solve_mode,
+            ) {
+                purge_capture_files_only(&solve_svc.app_data_dir, &captured);
+                cached_hud.request_id = Some(request_id);
+                emit_pipeline_event_to_app(
+                    &app_clone,
+                    &solve_svc,
+                    PipelineEvent::Done(Box::new(SolveDoneEvent {
+                        request_id,
+                        record: cached_rec,
+                        hud_payload: cached_hud,
+                    })),
+                );
+                solve_svc.clear_task_if_matches(request_id);
+                return;
+            }
+        }
+
+        // 自动监测通道先跑轻量 OCR，同时做题干语义去重与低信息量检查，命中缓存直接 0 Token 复用
+        let mut pre_ocr: Option<Vec<OcrLine>> = None;
+        if is_auto && allow_cache {
+            let png_for_ocr = captured.raw_png_bytes.clone();
+            let lines = tokio::task::spawn_blocking(move || recognize_image_bytes(&png_for_ocr))
+                .await
+                .map(|r| r.lines)
+                .unwrap_or_default();
+            if *cancel_rx.borrow() {
+                purge_capture_files_only(&solve_svc.app_data_dir, &captured);
+                solve_svc.clear_task_if_matches(request_id);
+                return;
+            }
+            let ocr_joined = lines
+                .iter()
+                .map(|l| l.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let extracted = extract_questions_from_ocr(&lines);
+            let stem_probe = extracted
+                .first()
+                .map(|q| q.stem.as_str())
+                .unwrap_or(ocr_joined.as_str());
+            if let Some((cached_rec, mut cached_hud)) = solve_svc.try_session_cache_at(
+                &captured.dhash,
+                stem_probe,
+                cfg_ver,
+                banks_ver,
+                bank_cnt,
+                &effective_solve_mode,
+                Utc::now().timestamp_millis(),
+            ) {
+                purge_capture_files_only(&solve_svc.app_data_dir, &captured);
+                cached_hud.request_id = Some(request_id);
+                emit_pipeline_event_to_app(
+                    &app_clone,
+                    &solve_svc,
+                    PipelineEvent::Done(Box::new(SolveDoneEvent {
+                        request_id,
+                        record: cached_rec,
+                        hud_payload: cached_hud,
+                    })),
+                );
+                solve_svc.clear_task_if_matches(request_id);
+                return;
+            }
+            pre_ocr = Some(lines);
+        }
+
+        let dhash_for_cache = captured.dhash.clone();
+        let res = execute_pipeline_core(
             request_id,
             &db,
             &bank_svc,
@@ -1446,10 +1920,12 @@ pub fn trigger_solve_with_bytes(
             &model_svc.policy,
             &solve_svc.app_data_dir,
             captured,
-            None,
+            pre_ocr,
             SolveRunOptions {
                 trigger_source: src,
+                solve_mode: effective_solve_mode.clone(),
                 force_model,
+                is_auto,
                 provider_id_override,
                 model_id_override,
                 effort_override,
@@ -1458,6 +1934,20 @@ pub fn trigger_solve_with_bytes(
             |ev| emit_pipeline_event_to_app(&app_clone, &solve_svc, ev),
         )
         .await;
+
+        if let Ok(done) = res {
+            if allow_cache {
+                solve_svc.save_session_cache(
+                    dhash_for_cache,
+                    cfg_ver,
+                    banks_ver,
+                    bank_cnt,
+                    &effective_solve_mode,
+                    done.record,
+                    done.hud_payload,
+                );
+            }
+        }
 
         solve_svc.clear_task_if_matches(request_id);
     });
@@ -1473,6 +1963,7 @@ pub fn retry_solve_record(
     model_id_override: Option<String>,
     effort_override: Option<String>,
     force_model: bool,
+    solve_mode_override: Option<String>,
 ) -> Result<u64, String> {
     let db = app.state::<Database>();
     let solve_svc = app.state::<SolveService>();
@@ -1489,6 +1980,7 @@ pub fn retry_solve_record(
         bytes,
         "retry",
         force_model,
+        solve_mode_override,
         provider_id_override,
         model_id_override,
         effort_override,
@@ -1874,5 +2366,225 @@ mod tests {
         assert!(!tracker.observe(frame_a, 7600));
         // 超过冷却期（>= 6400 + 1500 = 7900）且稳定后再次触发
         assert!(tracker.observe(frame_a, 8000));
+    }
+
+    #[tokio::test]
+    async fn m11_bank_only_never_calls_model_and_emits_miss_diagnosis() {
+        let tmp = std::env::temp_dir().join(format!("lucid_m11_bank_only_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let db = Database::open(&tmp.join("lucid.db")).unwrap();
+        let bank_svc = BankService::new(&db).unwrap();
+        let secrets = TestSecrets::with(&[("provider:prov_openai", "sk-test-bank-only")]);
+
+        let cap = preprocess_and_save_capture(&tmp, &synthetic_png(), "crop", "low").unwrap();
+        let (_tx, mut rx) = watch::channel(false);
+
+        let done = execute_pipeline_core(
+            101,
+            &db,
+            &bank_svc,
+            &build_http_client(),
+            &secrets,
+            &FailoverPolicy::default(),
+            &tmp,
+            cap,
+            Some(vec![OcrLine {
+                text: "1. 这是一道不在任何本地题库中的全新题目？".into(),
+                x: 0.0,
+                y: 0.1,
+                width: 0.9,
+                height: 0.06,
+                confidence: 0.98,
+            }]),
+            SolveRunOptions {
+                trigger_source: "crop".into(),
+                solve_mode: "bank_only".into(),
+                force_model: false,
+                is_auto: false,
+                ..Default::default()
+            },
+            &mut rx,
+            |_| {},
+        )
+        .await
+        .expect("bank_only 未命中应返回结构化 miss 而非崩溃");
+
+        assert_eq!(done.record.result_source, "miss");
+        assert!(done.record.reason.contains("仅题库模式"));
+
+        let api_logs: i64 = db
+            .with_conn(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM api_request_logs", [], |r| r.get(0))
+                    .map_err(|e| e.to_string())
+            })
+            .unwrap();
+        assert_eq!(api_logs, 0, "bank_only 模式绝对不能产生任何外部模型调用");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn m11_semantic_dedup_20_slots_and_occlusion_guard_and_non_question_gate() {
+        // 验证统一全局物理像素坐标系（含跨屏混合 DPI 场景：主屏 2x 0..2880，副屏 1x 2880..4800）
+        let watch = ScreenRect { x: 2980.0, y: 100.0, width: 400.0, height: 300.0 };
+        let non_overlap_primary = ScreenRect { x: 200.0, y: 100.0, width: 1200.0, height: 800.0 };
+        let partial_25_secondary = ScreenRect { x: 2980.0, y: 100.0, width: 200.0, height: 150.0 };
+        assert_eq!(compute_overlap_ratio(&watch, &[non_overlap_primary]), 0.0);
+        assert!((compute_overlap_ratio(&watch, &[partial_25_secondary]) - 0.25).abs() < 1e-6);
+        assert!(compute_overlap_ratio(&watch, &[partial_25_secondary]) > 0.15);
+
+        assert_eq!(
+            normalize_truncated_answer("滚屏重识"),
+            "题目不完整或被遮挡，请滚动页面后重识"
+        );
+        assert!(is_invalid_or_non_question_answer("滚屏重识", ""));
+        assert!(is_invalid_or_non_question_answer("无题目可答（截图为手机桌面）", ""));
+        assert!(!is_invalid_or_non_question_answer("A", "命中本地题库"));
+        assert!(!is_invalid_or_non_question_answer("ACD", "多选解析"));
+
+        let tmp = std::env::temp_dir().join(format!("lucid_m11_dedup_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let db = Database::open(&tmp.join("lucid.db")).unwrap();
+        let bank_svc = BankService::new(&db).unwrap();
+        let solve_svc = SolveService::new(&db, tmp.clone());
+
+        let make_rec = |id: &str, stem: &str| SolveRecordSummary {
+            id: id.to_string(),
+            created_at: 1_700_000_000_000,
+            trigger_source: "auto_watch".into(),
+            layout: "single".into(),
+            result_source: "bank".into(),
+            status: "done".into(),
+            qtype: "单选题".into(),
+            question_text: stem.to_string(),
+            options: vec!["A. 1".into(), "B. 2".into()],
+            answer: "A".into(),
+            reason: "解析".into(),
+            display_model: "本地题库".into(),
+            used_backup: false,
+            total_duration_ms: 42,
+            screenshot_path: None,
+            thumb_path: None,
+            is_favorite: false,
+            is_wrong: false,
+            mastery_status: "unreviewed".into(),
+            user_note: String::new(),
+            total_tokens: 0,
+            cost_usd: None,
+            cost_cny: None,
+            bank_hits: Vec::new(),
+        };
+
+        let q1_stem = "1. 在安全开发生命周期模型中，哪一项最适合大型成熟研发团队落地？";
+        let rec1 = make_rec("rec-1", q1_stem);
+        let hud1 = build_hud_payload_from_summary(1, &rec1);
+        solve_svc.save_session_cache("0000000000000000".into(), 1, 3, 10, "hybrid", rec1, hud1);
+
+        let hit = solve_svc.try_session_cache_at(
+            "ffffffffffffffff",
+            "1. 在安全开发生命周期模型中，哪一项最适合大型成熟研发团队落地",
+            1,
+            3,
+            10,
+            "hybrid",
+            Utc::now().timestamp_millis(),
+        );
+        assert!(hit.is_some(), "题干相似度 >= 0.90 应命中 20 槽语义去重缓存");
+        let (cached_rec, cached_hud) = hit.unwrap();
+        assert_eq!(cached_rec.id, "rec-1");
+        assert!(cached_hud.source_label.contains("复用近期"));
+
+        // 题库内容修改（banks_version 递增，但总题数与 config_version 不变）必须立即失效缓存，防止返回过时答案
+        assert!(
+            solve_svc
+                .try_session_cache_at(
+                    "0000000000000000",
+                    q1_stem,
+                    1,
+                    4,
+                    10,
+                    "hybrid",
+                    Utc::now().timestamp_millis(),
+                )
+                .is_none(),
+            "banks_version 变更后缓存必须立即失效"
+        );
+
+        // 切换识题模式也必须立即失效缓存
+        assert!(
+            solve_svc
+                .try_session_cache_at(
+                    "0000000000000000",
+                    q1_stem,
+                    1,
+                    3,
+                    10,
+                    "bank_only",
+                    Utc::now().timestamp_millis(),
+                )
+                .is_none(),
+            "solve_mode 切换后缓存必须立即失效"
+        );
+
+        for i in 2..=21 {
+            let s = format!("{i}. 完全不同的独立测试题目编号{i}用于验证二十槽缓存上限淘汰逻辑？");
+            let r = make_rec(&format!("rec-{i}"), &s);
+            let h = build_hud_payload_from_summary(i as u64, &r);
+            let spread = (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) | 0x0f0f_0f0f_0f0f_0f0f;
+            solve_svc.save_session_cache(format!("{spread:016x}"), 1, 3, 10, "hybrid", r, h);
+        }
+        assert!(
+            solve_svc
+                .try_session_cache_at("0000000000000000", q1_stem, 1, 3, 10, "hybrid", Utc::now().timestamp_millis())
+                .is_none(),
+            "超过 20 槽后最旧条目应被 LRU 淘汰"
+        );
+
+        let cap = preprocess_and_save_capture(&tmp, &synthetic_png(), "crop", "low").unwrap();
+        let (_tx, mut rx) = watch::channel(false);
+        let mut skipped_seen = false;
+        let err = execute_pipeline_core(
+            202,
+            &db,
+            &bank_svc,
+            &build_http_client(),
+            &TestSecrets::with(&[]),
+            &FailoverPolicy::default(),
+            &tmp,
+            cap,
+            Some(vec![OcrLine {
+                text: "微信 设置".into(),
+                x: 0.0,
+                y: 0.1,
+                width: 0.3,
+                height: 0.05,
+                confidence: 0.9,
+            }]),
+            SolveRunOptions {
+                trigger_source: "auto_watch".into(),
+                solve_mode: "hybrid".into(),
+                force_model: false,
+                is_auto: true,
+                ..Default::default()
+            },
+            &mut rx,
+            |ev| {
+                if matches!(ev, PipelineEvent::Skipped { .. }) {
+                    skipped_seen = true;
+                }
+            },
+        )
+        .await;
+        assert!(err.is_err());
+        assert!(skipped_seen, "自动监测低信息量画面应触发 Skipped 门禁");
+        let rec_cnt: i64 = db
+            .with_conn(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM solve_records", [], |r| r.get(0))
+                    .map_err(|e| e.to_string())
+            })
+            .unwrap();
+        assert_eq!(rec_cnt, 0, "自动监测跳过的非考题画面不得落入 solve_records");
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

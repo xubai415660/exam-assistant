@@ -3,8 +3,9 @@ use crate::bridge::{
     get_banks_version, normalize_solve_mode, BridgeBankPushRequest, BridgeBanksResponse,
     BridgeConfigSnapshot, BridgeHandshakeEvent, BridgeHealthResponse, BridgeHistoryItem,
     BridgeHistoryResponse, BridgeOptionInput, BridgePairRequest, BridgePairResponse,
-    BridgeReceiverStatus, BridgeReportRequest, BridgeService, BridgeSolveRequest,
-    BridgeSolveSyncedEvent, BRIDGE_TOKEN_HEADER,
+    BridgeReceiverStatus, BridgeReportRequest, BridgeService, BridgeSolveModeRequest,
+    BridgeSolveModeResponse, BridgeSolveRequest, BridgeSolveSyncedEvent,
+    BRIDGE_EXTENSION_ORIGIN_HEADER, BRIDGE_TOKEN_HEADER,
 };
 use crate::capture::preprocess_and_save_capture;
 use crate::commands::HudDisplayPayload;
@@ -21,7 +22,8 @@ use crate::solve::history::{
     HistoryFilter, PendingSolveInsert,
 };
 use crate::solve::layout::{
-    merge_partial_bank_and_model, BankHitRecord, ParsedAnswerSummary,
+    is_invalid_or_non_question_answer, merge_partial_bank_and_model, normalize_truncated_answer,
+    BankHitRecord, ParsedAnswerSummary,
 };
 use crate::solve::pipeline::{execute_pipeline_core, SolveRunOptions};
 use crate::window::{hide_hud, show_hud, WindowController};
@@ -246,7 +248,50 @@ fn verify_security(
         ));
     }
 
+    // 校验 Fetch Metadata 与 Referer：严防普通网页通过 no-cors / <img> / <script> 发起跨站探测
+    if require_extension_origin {
+        if let Some(sfs) = headers
+            .get("sec-fetch-site")
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+        {
+            if sfs != "none" && sfs != "same-origin" {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    Json(json!({ "ok": false, "error": "安全策略拒绝跨站请求 (Sec-Fetch-Site)" })),
+                ));
+            }
+        }
+        if let Some(referer) = headers
+            .get(header::REFERER)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let ref_origin = referer
+                .find("://")
+                .map(|idx| {
+                    let rest = &referer[idx + 3..];
+                    match rest.find('/') {
+                        Some(slash) => &referer[..idx + 3 + slash],
+                        None => referer,
+                    }
+                })
+                .unwrap_or("");
+            if !extension_origin_re().is_match(ref_origin) {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    Json(json!({ "ok": false, "error": "安全策略拒绝非浏览器扩展来源 (Referer)" })),
+                ));
+            }
+        }
+    }
+
     // 校验 Origin 白名单（严防普通网页跨站访问）
+    // 说明：Chrome/Edge MV3 扩展声明 host_permissions 后，对本机发起 GET 请求时会绕过 CORS 并省略 Origin 头；
+    // 而普通网页只要携带任意非 CORS 简单自定义头（X-Lucid-Extension-Origin / X-Lucid-Bridge-Token），浏览器必定强制附带
+    // 网页 Origin 并触发预检，绝不可能伪造「无 Origin + 携带扩展自定义头」的请求。
     let origin = headers
         .get(header::ORIGIN)
         .and_then(|v| v.to_str().ok())
@@ -264,13 +309,31 @@ fn verify_security(
             Ok(Some(orig.to_string()))
         }
         None => {
-            if require_extension_origin {
+            if !require_extension_origin {
+                return Ok(None);
+            }
+            if let Some(ext_orig) = headers
+                .get(BRIDGE_EXTENSION_ORIGIN_HEADER)
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if extension_origin_re().is_match(ext_orig) {
+                    return Ok(Some(ext_orig.to_string()));
+                }
                 return Err((
                     StatusCode::FORBIDDEN,
-                    Json(json!({ "ok": false, "error": "缺少浏览器扩展 Origin 请求头" })),
+                    Json(json!({ "ok": false, "error": "安全策略拒绝非法扩展来源标识" })),
                 ));
             }
-            Ok(None)
+            // 向后兼容已安装的 v3.1.1 扩展：其 MV3 GET 请求已携带自定义头 X-Lucid-Bridge-Token（probe 或令牌）
+            if !extract_bridge_token(headers).is_empty() {
+                return Ok(None);
+            }
+            Err((
+                StatusCode::FORBIDDEN,
+                Json(json!({ "ok": false, "error": "缺少浏览器扩展 Origin 请求头" })),
+            ))
         }
     }
 }
@@ -282,7 +345,9 @@ fn with_cors(mut resp: Response, origin: Option<String>) -> Response {
             h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, val);
             h.insert(
                 header::ACCESS_CONTROL_ALLOW_HEADERS,
-                HeaderValue::from_static("Content-Type, X-Lucid-Bridge-Token"),
+                HeaderValue::from_static(
+                    "Content-Type, X-Lucid-Bridge-Token, X-Lucid-Extension-Origin",
+                ),
             );
             h.insert(
                 header::ACCESS_CONTROL_ALLOW_METHODS,
@@ -324,7 +389,21 @@ fn require_valid_token(
 
 async fn handle_options(State(state): State<BridgeAppState>, headers: HeaderMap) -> Response {
     match verify_security(&headers, state.bound_port, true) {
-        Ok(origin) => with_cors(StatusCode::NO_CONTENT.into_response(), origin),
+        Ok(origin) => {
+            let mut resp = with_cors(StatusCode::NO_CONTENT.into_response(), origin);
+            if headers
+                .get("access-control-request-private-network")
+                .and_then(|v| v.to_str().ok())
+                .map(|v| v.eq_ignore_ascii_case("true"))
+                .unwrap_or(false)
+            {
+                resp.headers_mut().insert(
+                    header::HeaderName::from_static("access-control-allow-private-network"),
+                    HeaderValue::from_static("true"),
+                );
+            }
+            resp
+        }
         Err(err) => err.into_response(),
     }
 }
@@ -410,6 +489,60 @@ async fn handle_bridge_pair(
                 bridge_token,
                 sync_mode,
                 config_version,
+            };
+            with_cors(Json(resp).into_response(), origin)
+        }
+        Err(err) => with_cors(
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": err })),
+            )
+                .into_response(),
+            origin,
+        ),
+    }
+}
+
+async fn handle_bridge_solve_mode(
+    State(state): State<BridgeAppState>,
+    headers: HeaderMap,
+    Json(req): Json<BridgeSolveModeRequest>,
+) -> Response {
+    let origin = match verify_security(&headers, state.bound_port, true) {
+        Ok(o) => o,
+        Err(e) => return e.into_response(),
+    };
+    let (client_id, _) = match require_valid_token(&state, &headers) {
+        Ok(p) => p,
+        Err(e) => return with_cors(e.into_response(), origin),
+    };
+
+    let mode_raw = req.solve_mode.trim();
+    if !matches!(mode_raw, "bank_only" | "hybrid" | "model_only") {
+        return with_cors(
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "非法识题模式，仅支持 bank_only / hybrid / model_only" })),
+            )
+                .into_response(),
+            origin,
+        );
+    }
+
+    let app_opt = state.app_handle();
+    let updated = state.with_db(|db| {
+        state.with_bridge(|b| b.set_solve_mode(db, mode_raw, app_opt.as_ref()))
+    });
+
+    match updated {
+        Ok(snap) => {
+            state.with_db(|db| {
+                state.with_bridge(|b| b.mark_client_synced(db, &client_id, snap.config_version))
+            });
+            let resp = BridgeSolveModeResponse {
+                ok: true,
+                solve_mode: snap.solve_mode,
+                config_version: snap.config_version,
             };
             with_cors(Json(resp).into_response(), origin)
         }
@@ -1361,7 +1494,9 @@ async fn handle_bridge_solve(
     let (_cancel_tx, mut cancel_rx) = watch::channel(false);
     let run_opts = SolveRunOptions {
         trigger_source: "bridge".to_string(),
+        solve_mode: effective_mode.to_string(),
         force_model: effective_mode == "model_only",
+        is_auto: false,
         provider_id_override: None,
         model_id_override: None,
         effort_override: None,
@@ -1462,7 +1597,14 @@ async fn handle_bridge_solve(
                 .flat_map(|h| h.mapped_options.clone())
                 .collect();
 
-            if forward_hud {
+            let is_non_valid = matches!(
+                done.record.result_source.as_str(),
+                "invalid" | "miss" | "error"
+            ) || is_invalid_or_non_question_answer(
+                &done.record.answer,
+                &done.record.reason,
+            );
+            if forward_hud && !is_non_valid {
                 state.push_hud(&done.hud_payload, true, Some(&req.request_id));
             }
 
@@ -1541,8 +1683,10 @@ async fn handle_bridge_report(
     };
 
     let forward_hud = state.with_bridge(|b| b.get_forward_hud());
-    let answer = req.answer.unwrap_or_default();
+    let answer = normalize_truncated_answer(&req.answer.unwrap_or_default());
     let reason = req.reason.unwrap_or_default();
+    let is_invalid_report = req.status == "done"
+        && is_invalid_or_non_question_answer(&answer, &reason);
     let question = req.question_text.unwrap_or_default();
     let options_vec = req
         .options
@@ -1554,18 +1698,21 @@ async fn handle_bridge_report(
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "扩展回流".to_string());
     let model = req.display_model.unwrap_or_else(|| "浏览器扩展".to_string());
-    let result_source = req
-        .result_source
-        .filter(|s| matches!(s.as_str(), "bank" | "model" | "hybrid" | "miss" | "error"))
-        .unwrap_or_else(|| {
-            if model.contains("题库+") {
-                "hybrid".to_string()
-            } else if model.contains("题库") {
-                "bank".to_string()
-            } else {
-                "model".to_string()
-            }
-        });
+    let result_source = if is_invalid_report {
+        "invalid".to_string()
+    } else {
+        req.result_source
+            .filter(|s| matches!(s.as_str(), "bank" | "model" | "hybrid" | "miss" | "error" | "invalid"))
+            .unwrap_or_else(|| {
+                if model.contains("题库+") {
+                    "hybrid".to_string()
+                } else if model.contains("题库") {
+                    "bank".to_string()
+                } else {
+                    "model".to_string()
+                }
+            })
+    };
     let reordered = req.reordered.unwrap_or(false);
     let mapped_options = req.mapped_options.unwrap_or_default();
     let duration_ms = req.duration_ms.unwrap_or(0);
@@ -1635,7 +1782,7 @@ async fn handle_bridge_report(
                 record_id: rid,
                 origin_client_id: Some(client_id),
                 trigger_source: "bridge".to_string(),
-                result_source,
+                result_source: result_source.clone(),
                 status: "done".to_string(),
                 qtype: qtype.clone(),
                 question_text: question.clone(),
@@ -1652,7 +1799,11 @@ async fn handle_bridge_report(
         });
     }
 
-    if forward_hud && (req.status == "done" || req.status == "error") {
+    if forward_hud
+        && !is_invalid_report
+        && (req.status == "done" || req.status == "error")
+        && !matches!(result_source.as_str(), "invalid" | "miss")
+    {
         state.push_hud(
             &HudDisplayPayload {
                 request_id: None,
@@ -1816,7 +1967,9 @@ async fn handle_legacy_answer(
         .and_then(Value::as_i64)
         .unwrap_or_else(|| Utc::now().timestamp_millis());
 
-    if status != "ping" && state.with_bridge(|b| b.get_forward_hud()) {
+    let is_invalid_legacy = status == "done"
+        && is_invalid_or_non_question_answer(&answer, &reason);
+    if status != "ping" && !is_invalid_legacy && state.with_bridge(|b| b.get_forward_hud()) {
         state.push_hud(
             &HudDisplayPayload {
                 request_id: None,
@@ -1901,6 +2054,7 @@ pub fn build_bridge_router(state: BridgeAppState) -> Router {
         .route("/bridge/health", get(handle_bridge_health).options(handle_options))
         .route("/bridge/pair", post(handle_bridge_pair).options(handle_options))
         .route("/bridge/config", get(handle_bridge_config).options(handle_options))
+        .route("/bridge/solve-mode", post(handle_bridge_solve_mode).options(handle_options))
         .route("/bridge/banks", get(handle_bridge_banks).options(handle_options))
         .route("/bridge/banks/push", post(handle_bridge_banks_push).options(handle_options))
         .route("/bridge/history", get(handle_bridge_history).options(handle_options))
@@ -2638,6 +2792,213 @@ mod tests {
         let first_item = &hist_resp["items"][0];
         assert!(first_item["answer"].as_str().is_some());
         assert!(first_item["reason"].as_str().is_some());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn chrome_mv3_get_without_origin_succeeds_while_cross_site_blocked() {
+        let (port, _db, _bank_svc, bridge_svc, tmp) = spawn_test_bridge().await;
+        let client = build_http_client();
+        let base = format!("http://127.0.0.1:{port}");
+        let ext_origin = "chrome-extension://limiejcfmgclkkpbmgekadachdolpode";
+        let nonce = bridge_svc.active_pair_nonce();
+
+        // 1. 模拟 Chrome MV3 Service Worker（带 host_permissions）：GET /bridge/health 省略 Origin 但携带自定义头
+        let mv3_health_compat = client
+            .get(format!("{base}/bridge/health"))
+            .header("Sec-Fetch-Site", "none")
+            .header(BRIDGE_TOKEN_HEADER, "probe")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(mv3_health_compat.status(), StatusCode::OK);
+
+        let mv3_health_ext_hdr = client
+            .get(format!("{base}/bridge/health"))
+            .header("Sec-Fetch-Site", "none")
+            .header(BRIDGE_EXTENSION_ORIGIN_HEADER, ext_origin)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(mv3_health_ext_hdr.status(), StatusCode::OK);
+
+        // 2. 裸 GET（既无 Origin 也无扩展自定义头）必须继续 403 拒绝
+        let bare_get = client
+            .get(format!("{base}/bridge/health"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bare_get.status(), StatusCode::FORBIDDEN);
+
+        // 3. 模拟网页跨站请求（即使伪造自定义头，只要带 Sec-Fetch-Site: cross-site / Referer / 网页 Origin 都必须 403）
+        let cross_site = client
+            .get(format!("{base}/bridge/health"))
+            .header("Sec-Fetch-Site", "cross-site")
+            .header(BRIDGE_EXTENSION_ORIGIN_HEADER, ext_origin)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(cross_site.status(), StatusCode::FORBIDDEN);
+
+        let web_referer = client
+            .get(format!("{base}/bridge/health"))
+            .header("Referer", "https://evil.example.com/page")
+            .header(BRIDGE_EXTENSION_ORIGIN_HEADER, ext_origin)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(web_referer.status(), StatusCode::FORBIDDEN);
+
+        let web_origin_wins = client
+            .get(format!("{base}/bridge/health"))
+            .header("Origin", "https://evil.example.com")
+            .header(BRIDGE_EXTENSION_ORIGIN_HEADER, ext_origin)
+            .header(BRIDGE_TOKEN_HEADER, "probe")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(web_origin_wins.status(), StatusCode::FORBIDDEN);
+
+        // 4. 配对后，无 Origin 的 MV3 GET /bridge/config 凭有效令牌可正常同步且零明文 Key
+        let pair_json: BridgePairResponse = client
+            .post(format!("{base}/bridge/pair"))
+            .header(BRIDGE_EXTENSION_ORIGIN_HEADER, ext_origin)
+            .json(&json!({
+                "pairNonce": nonce,
+                "extensionId": "limiejcfmgclkkpbmgekadachdolpode",
+                "browserName": "Google Chrome"
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(pair_json.ok);
+
+        let mv3_cfg = client
+            .get(format!("{base}/bridge/config"))
+            .header("Sec-Fetch-Site", "none")
+            .header(BRIDGE_TOKEN_HEADER, &pair_json.bridge_token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(mv3_cfg.status(), StatusCode::OK);
+        let cfg_text = mv3_cfg.text().await.unwrap();
+        assert!(!cfg_text.contains("apiKey"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn m11_connection_state_five_modes_and_solve_mode_bumps_config_version() {
+        let (port, db, _bank_svc, bridge_svc, tmp) = spawn_test_bridge().await;
+        let client = build_http_client();
+        let base = format!("http://127.0.0.1:{port}");
+        let ext_origin = "chrome-extension://m11statemachinetestid";
+
+        // 1. 初始从未配对 -> unpaired
+        bridge_svc.set_running_state(true, None);
+        let s0 = bridge_svc.status_snapshot(&db);
+        assert_eq!(s0.connection_state, "unpaired");
+
+        // 2. 配对但不连 SSE（模拟 Chrome MV3 休眠待机）-> standby
+        let nonce = bridge_svc.active_pair_nonce();
+        let pair_json: BridgePairResponse = client
+            .post(format!("{base}/bridge/pair"))
+            .header("Origin", ext_origin)
+            .json(&json!({
+                "pairNonce": nonce,
+                "extensionId": "m11statemachinetestid",
+                "browserName": "Google Chrome"
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let s_standby = bridge_svc.status_snapshot(&db);
+        assert_eq!(s_standby.connection_state, "standby");
+        assert!(s_standby.last_seen_at.is_some());
+
+        // 3. 建立 SSE -> online
+        let sse_resp = client
+            .get(format!("{base}/bridge/events"))
+            .header("Origin", ext_origin)
+            .header(BRIDGE_TOKEN_HEADER, &pair_json.bridge_token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(sse_resp.status(), StatusCode::OK);
+        let s_online = bridge_svc.status_snapshot(&db);
+        assert_eq!(s_online.connection_state, "online");
+        assert_eq!(s_online.online_count, 1);
+
+        // 4. BUG-021 修复校验：set_solve_mode 与 set_sync_mode 必须递增 config_version
+        let v_before = s_online.config_version;
+        let s_after_mode = bridge_svc.set_solve_mode(&db, "bank_only", None).unwrap();
+        assert!(s_after_mode.config_version > v_before);
+        assert_eq!(s_after_mode.solve_mode, "bank_only");
+
+        let v_mid = s_after_mode.config_version;
+        let s_after_sync = bridge_svc.set_sync_mode(&db, "desktop_proxy", None).unwrap();
+        assert!(s_after_sync.config_version > v_mid);
+
+        // 5. POST /bridge/solve-mode：扩展回推模式同步桌面并递增版本；普通网页 Origin 必须 403
+        let bad_mode = client
+            .post(format!("{base}/bridge/solve-mode"))
+            .header("Origin", "https://evil.example.com")
+            .header(BRIDGE_TOKEN_HEADER, &pair_json.bridge_token)
+            .json(&json!({ "solveMode": "model_only" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_mode.status(), StatusCode::FORBIDDEN);
+
+        // 非法枚举值必须返回 400 且不得写入 SQLite 或递增 config_version
+        let v_before_invalid = bridge_svc.status_snapshot(&db).config_version;
+        let invalid_enum = client
+            .post(format!("{base}/bridge/solve-mode"))
+            .header("Origin", ext_origin)
+            .header(BRIDGE_TOKEN_HEADER, &pair_json.bridge_token)
+            .json(&json!({ "solveMode": "hack_unknown_mode" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(invalid_enum.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(bridge_svc.get_solve_mode(), "bank_only");
+        assert_eq!(bridge_svc.status_snapshot(&db).config_version, v_before_invalid);
+
+        let v_before_push = bridge_svc.status_snapshot(&db).config_version;
+        let ok_mode: Value = client
+            .post(format!("{base}/bridge/solve-mode"))
+            .header("Origin", ext_origin)
+            .header(BRIDGE_TOKEN_HEADER, &pair_json.bridge_token)
+            .json(&json!({ "solveMode": "model_only" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(ok_mode["ok"], true);
+        assert_eq!(ok_mode["solveMode"], "model_only");
+        assert!(ok_mode["configVersion"].as_i64().unwrap() > v_before_push);
+        assert_eq!(bridge_svc.get_solve_mode(), "model_only");
+
+        // 6. 吊销全部客户端 -> revoked
+        drop(sse_resp);
+        let cid = bridge_svc.list_active_clients(&db)[0].id.clone();
+        let s_revoked = bridge_svc.revoke_client(&db, &cid, None).unwrap();
+        assert_eq!(s_revoked.connection_state, "revoked");
+        assert!(s_revoked.has_revoked_clients);
+
+        // 7. 端口冲突 -> port_conflict
+        bridge_svc.set_running_state(false, Some("端口 18766 已被占用".into()));
+        let s_conflict = bridge_svc.status_snapshot(&db);
+        assert_eq!(s_conflict.connection_state, "port_conflict");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

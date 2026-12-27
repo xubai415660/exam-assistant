@@ -2753,10 +2753,30 @@
     });
   }
 
+  const NON_EXAM_AUTO_HOST_RE =
+    /(?:^|\.)(?:github\.com|gitlab\.com|bitbucket\.org|npmjs\.com|google\.com|bing\.com|baidu\.com|zhihu\.com|bilibili\.com|youtube\.com|twitter\.com|x\.com|reddit\.com|stackoverflow\.com|npmjs\.org|taobao\.com|jd\.com|tmall\.com)$/i;
+
+  function hasExamFeaturesForAutoSolve() {
+    if (IS_EXAM_SITE) return true;
+    const host = (location.hostname || "").toLowerCase();
+    // 明显为代码托管/搜索引擎/视频社交等普通网页时，除非页面明确存在至少 2 个选择题单选/复选控件，否则禁止自动识别误抓（BUG-023）
+    if (NON_EXAM_AUTO_HOST_RE.test(host)) {
+      const choiceInputs = document.querySelectorAll('input[type="radio"], [role="radio"]').length;
+      return choiceInputs >= 2;
+    }
+    const qs = extractVisibleQuestionsForBank(null, extractQuestionState());
+    if (Array.isArray(qs) && qs.some((q) => q && (q.stem?.length >= 6 || (Array.isArray(q.options) && q.options.length >= 2)))) {
+      return true;
+    }
+    const radioCount = document.querySelectorAll('input[type="radio"], [role="radio"]').length;
+    return radioCount >= 2;
+  }
+
   function triggerSolve(manualCropInfo, opts = {}) {
     if (!isActiveOnSite() || isSelecting) return;
     const isAuto = !!opts.isAuto;
     if (isAuto && !cfgAutoRecognize) return;
+    if (isAuto && !manualCropInfo && !hasExamFeaturesForAutoSolve()) return;
     const forceFresh = !!opts.forceFresh;
     const preferBackup = !!opts.preferBackup;
     const forceModelOverride = !!opts.forceModelOverride;
@@ -3550,4 +3570,29 @@
       if (changedChannel || changes.examOnly) presentOutput();
     }
   });
+
+  // === M11 Phase 1A：MV3 轻量活跃页唤醒（零新增权限，节流 >= 30s） ===
+  let lastBridgeWakeAt = 0;
+  function pingDesktopBridgeWake(force = false) {
+    if (window.top !== window) return;
+    if (document.visibilityState === "hidden") return;
+    const now = Date.now();
+    if (!force && now - lastBridgeWakeAt < 30000) return;
+    lastBridgeWakeAt = now;
+    try {
+      chrome.runtime.sendMessage({ action: "BRIDGE_WAKE_PING" }, () => {
+        void chrome.runtime.lastError;
+      });
+    } catch (_) {}
+  }
+
+  // 普通网页首次加载稍作延迟后轻量唤醒休眠的 Service Worker 重建 SSE
+  if (window.top === window) {
+    setTimeout(() => pingDesktopBridgeWake(true), 1200);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        pingDesktopBridgeWake(false);
+      }
+    });
+  }
 })();

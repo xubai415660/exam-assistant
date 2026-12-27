@@ -18,7 +18,7 @@ import {
   Smartphone,
   Wifi
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ipc,
   isTauriRuntime,
@@ -49,6 +49,15 @@ export function AndroidReceiverCard({
   const [busy, setBusy] = useState<string>("");
   const [copiedJson, setCopiedJson] = useState(false);
   const [customPort, setCustomPort] = useState<string>(String(receiver?.port ?? 18765));
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (receiver?.port) {
@@ -149,7 +158,13 @@ export function AndroidReceiverCard({
       }
     }
     setCopiedJson(true);
-    setTimeout(() => setCopiedJson(false), 1800);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopiedJson(false);
+    }, 1800);
     onToast("ok", "已复制配对 JSON，可直接粘贴到安卓 App 手动连接。");
   };
 
@@ -187,10 +202,10 @@ export function AndroidReceiverCard({
   };
 
   return (
-    <section className="codex-card flex flex-col gap-4 p-5 lg:col-span-5">
+    <section className="codex-card flex min-w-0 flex-col gap-4 overflow-hidden p-5 min-[1160px]:col-span-5">
       {/* 卡片头部 */}
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex items-center gap-3">
+        <div className="flex min-w-0 items-center gap-3">
           <div
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
             style={{
@@ -200,7 +215,7 @@ export function AndroidReceiverCard({
           >
             <Smartphone size={20} />
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
               <h2 className="text-[15px] font-semibold">安卓 APK / 手机免终端接收</h2>
               <span
@@ -427,8 +442,8 @@ export function AndroidReceiverCard({
         </p>
       </div>
 
-      {/* 快捷动作行 */}
-      <div className="grid grid-cols-3 gap-2">
+      {/* 快捷动作行（窄屏自适应防裁切） */}
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         <button
           type="button"
           onClick={() => void handleCopyJson()}
